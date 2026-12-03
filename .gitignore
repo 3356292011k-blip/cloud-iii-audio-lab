@@ -1,0 +1,13 @@
+Research/Installers/
+Research/Extracted/
+Research/Tools/
+Research/Snapshots/
+__pycache__/
+.DS_Store
+NativeBuild/
+Research/Evidence/
+Research/Outputs/
+.env
+.env.*
+!.env.example
+*.log

@@ -1,0 +1,108 @@
+# Cloud III Audio Lab
+
+**在 Apple Silicon Mac 上，为 HyperX Cloud III 有线耳机提供实验性的系统空间音频处理。**
+
+A native SwiftUI macOS audio app for HyperX Cloud III, with a local bridge to the original DTS processing core.
+
+由 [Klavier (@3356292011k-blip)](https://github.com/3356292011k-blip) 创建和维护。
+
+## 项目介绍
+
+Cloud III 的官方 NGENUITY 控制软件目前只支持 Windows。本项目围绕「在 Mac 上体验耳机的 DTS 空间音效」构建原生界面、系统音频采集、实时缓冲与本地处理桥接。
+
+界面和音频路由由 SwiftUI、Core Audio 与 AVAudioEngine 实现；空间处理调用用户自行取得的官方 NGENUITY Legacy 中未经修改的 DTS Eagle / I3DA 核心，经 Wine / Rosetta 在本机运行。
+
+项目为独立实验作品，与 HyperX、HP、DTS 无隶属关系，也不是官方发布的 Mac 版 NGENUITY。
+
+## 已实现
+
+- 检测 Cloud III USB 声卡并选择耳机输出。
+- 开启、关闭双声道系统音频的空间处理，调节输出音量。
+- 排除应用自身的输出，防止音频反馈。
+- 使用无锁队列连接系统音频、处理宿主与耳机输出。
+- 正常关闭时停止处理，并在合适条件下恢复原输出设备。
+- 通过本机生成的音频进行空间处理开关对比。
+
+实时音频只经过内存与本地管道，不保存、不上传。诊断只记录处理状态和帧计数。
+
+## 架构
+
+```mermaid
+flowchart LR
+    A[其他应用的系统音频] --> B[Core Audio 私有进程 tap]
+    B --> C[无锁输入队列]
+    C --> D[本地 DTS 流式宿主]
+    D --> E[无锁输出队列]
+    E --> F[AVAudioEngine]
+    F --> G[Cloud III USB 声卡]
+```
+
+## 运行条件与边界
+
+- Apple Silicon Mac，macOS 14.4 或以上。
+- Cloud III 有线版及随附 USB-C 声卡；当前验证型号为 `03F0:089D`。
+- 当前处理格式为 **48 kHz、双声道**；暂不接收游戏原生 7.1 离散输入。
+- 需要 macOS 系统音频录制权限，以及本机已有的 Rosetta 支持。
+- 处理和兼容层会增加播放延迟，尚未完成端到端延迟测量。
+- 暂不提供 EQ 编辑、麦克风处理、固件更新、RGB 或完整的 NGENUITY 设备管理。
+- 当前为源码构建的本机实验版，应用依赖构建时的项目目录，尚未制作独立安装包。
+
+## 从源码构建
+
+准备 Xcode Command Line Tools、Python 3.12+ 和 Git。厂商二进制不包含在本仓库中，需要使用者自行取得相应官方软件与适用的使用授权。
+
+1. 从 [HyperX 官方下载页](https://row.hyperx.com/zh-hans/pages/ngenuity) 取得 **NGENUITY Legacy 2.39.0.0** 安装器。当前桥接只接受已研究版本的哈希，其他版本会拒绝加载；不需要执行 Windows 安装器。
+2. 下载固定版本的 Wine macOS 包并准备本地运行文件：
+
+```sh
+python3 Research/download_wine.py
+python3 Research/setup_runtime.py --installer /path/to/HyperX_NGENUITY_Installer_2.39.0.0.exe
+```
+
+该脚本验证归档哈希，只在忽略上传的本地目录中提取所需文件，不修改授权检查，不安装系统音频驱动。
+
+3. 构建并打开应用：
+
+```sh
+zsh build.sh
+open NativeBuild/CloudIIIAudioLab.app
+```
+
+构建时会自动记录当前项目目录，无须编辑个人绝对路径。可用 `CLOUD_III_BUILD_DIR` 指定独立构建目录。移动项目后应重新构建应用。
+
+使用时连接耳机、允许 USB 配件连接，在应用内点击「开启 DTS 系统音效」，并允许 macOS 请求的系统音频权限。点击关闭会恢复原声。
+
+## 测试
+
+不依赖厂商二进制的音频队列和拆包回归测试：
+
+```sh
+zsh test.sh
+```
+
+已经完成的本机验证包括：
+
+| 检查 | 结果 |
+| --- | --- |
+| 原版核心加载、对象创建、48 kHz 参数配置 | 通过 |
+| 16,384 帧流式与同设置离线处理对照 | 完整返回，RMS 误差为 0 |
+| 无锁队列并发顺序、回绕与异常数值 | 200,000 帧通过 |
+| 拆包、粘包和非零 Data 索引回归 | 921,600 帧通过 |
+| 有界实时播放与正常关闭 | 通过，测试窗口内队列零丢帧 |
+
+原始诊断与反编译材料不公开，公开测试摘要见 [docs/VALIDATION.md](docs/VALIDATION.md)。这些测试不代表厂商认证或与 Windows 官方软件的完整行为一致。
+
+本地开发脚本中，`Research/check_stream.py` 需要已生成的离线脉冲参考；`Research/check_live.py` 会打开应用并播放低音量自制测试音频，首次运行需要系统音频权限。它们不会在构建或单元测试中自动执行。
+
+## 目录
+
+- `Sources/`：原生应用、实时音频队列和回归测试。
+- `Research/`：原始宿主代码生成、版本清单、本地依赖准备与研究辅助脚本。
+- `docs/`：验证摘要和开发说明。
+- `build.sh`、`test.sh`：构建与不依赖厂商文件的测试入口。
+
+## 来源与第三方组件
+
+本项目的应用层与音频桥接属于本仓库的实现。DTS 算法、DLL、授权文件与商标属于各自权利方；它们不作为本仓库源码发布。第三方来源见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+接口研究借助 [REA](https://github.com/morluto/rea) 与 [Ghidra](https://github.com/NationalSecurityAgency/ghidra)，本地兼容环境使用 [WineHQ macOS 构建](https://github.com/Gcenx/macOS_Wine_builds)。它们不是普通源码测试的依赖。

@@ -1,0 +1,297 @@
+import Foundation
+import CoreAudio
+import AudioToolbox
+import AVFoundation
+
+let researchRoot: URL = {
+    if let configured = ProcessInfo.processInfo.environment["CLOUD_III_RESEARCH_ROOT"], !configured.isEmpty {
+        return URL(fileURLWithPath: configured, isDirectory: true)
+    }
+    if let configured = Bundle.main.object(forInfoDictionaryKey: "CloudIIIResearchRoot") as? String {
+        return URL(fileURLWithPath: configured, isDirectory: true)
+    }
+    return Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Research", isDirectory: true)
+}()
+
+struct AudioFailure: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+func propertyAddress(_ selector: AudioObjectPropertySelector,
+                     _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+}
+
+func checkAudio(_ status: OSStatus, _ action: String) throws {
+    if status != noErr { throw AudioFailure(message: "\(action)失败（\(status)）") }
+}
+
+func audioString(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {
+    var address = propertyAddress(selector)
+    var value: CFString?
+    var size = UInt32(MemoryLayout<CFString?>.size)
+    let status = withUnsafeMutablePointer(to: &value) {
+        AudioObjectGetPropertyData(id, &address, 0, nil, &size, $0)
+    }
+    return status == noErr ? value as String? : nil
+}
+
+func defaultOutput() -> AudioObjectID {
+    var address = propertyAddress(kAudioHardwarePropertyDefaultOutputDevice)
+    var id: AudioObjectID = 0
+    var size = UInt32(MemoryLayout<AudioObjectID>.size)
+    _ = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id)
+    return id
+}
+
+func selectDefaultOutput(_ id: AudioObjectID) throws {
+    var address = propertyAddress(kAudioHardwarePropertyDefaultOutputDevice)
+    var value = id
+    try checkAudio(AudioObjectSetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address,
+                                              0, nil, UInt32(MemoryLayout<AudioObjectID>.size), &value), "切换耳机输出")
+}
+
+struct HeadphoneDevice: Identifiable, Hashable {
+    let id: AudioObjectID
+    let name: String
+    let uid: String
+}
+
+func headphoneDevices() -> [HeadphoneDevice] {
+    var address = propertyAddress(kAudioHardwarePropertyDevices)
+    var size: UInt32 = 0
+    let system = AudioObjectID(kAudioObjectSystemObject)
+    guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
+    var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+    guard ids.withUnsafeMutableBytes({ AudioObjectGetPropertyData(system, &address, 0, nil, &size, $0.baseAddress!) }) == noErr else { return [] }
+    return ids.compactMap { id in
+        guard let name = audioString(id, kAudioObjectPropertyName), name.localizedCaseInsensitiveContains("HyperX Cloud III"),
+              let uid = audioString(id, kAudioDevicePropertyDeviceUID) else { return nil }
+        return HeadphoneDevice(id: id, name: name, uid: uid)
+    }
+}
+
+private let captureCallback: AudioDeviceIOProc = { _, _, input, _, _, _, context in
+    if let context { HSCapture(OpaquePointer(context), input) }
+    return noErr
+}
+
+final class AudioPipeline {
+    let input: OpaquePointer
+    let output: OpaquePointer
+    let device: HeadphoneDevice
+    let engine = AVAudioEngine()
+    let worker = Process()
+    let inputPipe = Pipe()
+    let outputPipe = Pipe()
+    let errorPipe = Pipe()
+    private var source: AVAudioSourceNode?
+    private var tap: AudioObjectID = 0
+    private var aggregate: AudioObjectID = 0
+    private var ioProc: AudioDeviceIOProcID?
+    private var oldOutput: AudioObjectID = 0
+    private var stopped = false
+    private var startedCapture = false
+    private var ready = false
+    private var errorText = ""
+    private var logData = Data()
+    private var notification: NSObjectProtocol?
+    private let errorLock = NSLock()
+    var onReady: (() -> Void)?
+    var onFailure: ((String) -> Void)?
+
+    init(device: HeadphoneDevice, gain: Float) throws {
+        guard let input = HSCreateQueue(), let output = HSCreateQueue() else {
+            throw AudioFailure(message: "无法分配音频缓冲区")
+        }
+        self.input = input; self.output = output; self.device = device
+        HSSetGain(output, gain)
+    }
+
+    deinit {
+        stop()
+        HSDestroyQueue(input); HSDestroyQueue(output)
+    }
+
+    func prepare() throws {
+        let wine = researchRoot.appendingPathComponent("Tools/wine/Wine Devel.app/Contents/Resources/wine/bin/wine")
+        let executable = researchRoot.appendingPathComponent("Tools/dts-stream.exe")
+        guard FileManager.default.isExecutableFile(atPath: wine.path), FileManager.default.fileExists(atPath: executable.path) else {
+            throw AudioFailure(message: "应用运行文件缺失，请从原项目目录重新构建")
+        }
+        worker.executableURL = wine
+        worker.arguments = [executable.path]
+        var environment = ProcessInfo.processInfo.environment
+        environment["WINEPREFIX"] = researchRoot.appendingPathComponent("Tools/wine-prefix").path
+        environment["WINEDEBUG"] = "-all"
+        environment["WINEDLLOVERRIDES"] = "mscoree,mshtml="
+        worker.environment = environment
+        worker.standardInput = inputPipe
+        worker.standardOutput = outputPipe
+        worker.standardError = errorPipe
+        errorPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty, let self else { return }
+            self.consumeLog(data)
+        }
+        worker.terminationHandler = { [weak self] process in
+            guard let self, HSIsRunning(self.input) else { return }
+            DispatchQueue.main.async { self.onFailure?("音效处理已退出（\(process.terminationStatus)），已恢复原声") }
+        }
+        try worker.run()
+        startPipeThreads()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
+            guard let self, !self.ready, !self.stopped else { return }
+            self.onFailure?("音效准备超时，请关闭后重试")
+        }
+    }
+
+    private func consumeLog(_ data: Data) {
+        errorLock.lock()
+        logData.append(data)
+        if logData.count > 100_000 { logData.removeFirst(logData.count - 100_000) }
+        errorText += String(decoding: data, as: UTF8.self)
+        if errorText.count > 16_000 { errorText = String(errorText.suffix(16_000)) }
+        let failure = errorText.contains("accepted=0") || errorText.contains("error=")
+        let becameReady = !ready && errorText.contains("ready=1")
+        if becameReady { ready = true }
+        errorLock.unlock()
+        if failure {
+            DispatchQueue.main.async { [weak self] in self?.onFailure?("DTS 参数初始化失败，已恢复原声") }
+        } else if becameReady {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.stopped else { return }
+                do { try self.startCapture(); self.onReady?() }
+                catch { self.onFailure?(error.localizedDescription) }
+            }
+        }
+    }
+
+    private func startPipeThreads() {
+        DispatchQueue.global(qos: .userInteractive).async { [self] in
+            var l = [Float](repeating: 0, count: 1024)
+            var r = l
+            while HSIsRunning(input) {
+                let available = l.withUnsafeMutableBufferPointer { left in
+                    r.withUnsafeMutableBufferPointer { right in HSPopPlanar(input, left.baseAddress!, right.baseAddress!, 1024) }
+                }
+                if !available { usleep(1000); continue }
+                do {
+                    try l.withUnsafeBytes { try inputPipe.fileHandleForWriting.write(contentsOf: Data($0)) }
+                    try r.withUnsafeBytes { try inputPipe.fileHandleForWriting.write(contentsOf: Data($0)) }
+                } catch { break }
+            }
+        }
+        DispatchQueue.global(qos: .userInteractive).async { [self] in
+            var framer = PlanarPCMFramer()
+            do {
+                while HSIsRunning(output) {
+                    guard let data = try outputPipe.fileHandleForReading.read(upToCount: 8192), !data.isEmpty else { break }
+                    framer.append(data) { left, right in
+                        _ = HSPushPlanar(output, left, right, 1024)
+                    }
+                }
+            } catch { }
+            if HSIsRunning(output) {
+                DispatchQueue.main.async { [weak self] in self?.onFailure?("音频通道已断开，已恢复原声") }
+            }
+        }
+    }
+
+    private func startCapture() throws {
+        guard headphoneDevices().contains(device) else { throw AudioFailure(message: "耳机已断开") }
+        oldOutput = defaultOutput()
+        if oldOutput != device.id { try selectDefaultOutput(device.id) }
+        // Open playback before translating our PID, so Core Audio has registered
+        // this process and the tap can reliably exclude its own output.
+        guard let unit = engine.outputNode.audioUnit else { throw AudioFailure(message: "无法打开耳机输出") }
+        var outputID = device.id
+        try checkAudio(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global,
+                                            0, &outputID, UInt32(MemoryLayout<AudioObjectID>.size)), "连接耳机")
+        let stereo = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
+        let queue = output
+        let node = AVAudioSourceNode(format: stereo) { _, _, count, buffers in
+            HSRender(queue, buffers, count)
+            return noErr
+        }
+        source = node
+        engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: stereo)
+        engine.prepare()
+        try engine.start()
+        var pid = getpid()
+        var processID: AudioObjectID = 0
+        var address = propertyAddress(kAudioHardwarePropertyTranslatePIDToProcessObject)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        try checkAudio(AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address,
+                                                 UInt32(MemoryLayout<pid_t>.size), &pid, &size, &processID), "识别应用音频")
+        guard processID != 0 else { throw AudioFailure(message: "无法排除应用自身音频，已停止以防回声") }
+        let description = CATapDescription(stereoGlobalTapButExcludeProcesses: [processID])
+        description.name = "Cloud III DTS System Audio"
+        description.isPrivate = true
+        description.muteBehavior = .mutedWhenTapped
+        try checkAudio(AudioHardwareCreateProcessTap(description, &tap), "获取系统音频")
+        var format = AudioStreamBasicDescription()
+        address = propertyAddress(kAudioTapPropertyFormat)
+        size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        try checkAudio(AudioObjectGetPropertyData(tap, &address, 0, nil, &size, &format), "读取系统音频格式")
+        guard format.mSampleRate == 48000, format.mFormatID == kAudioFormatLinearPCM,
+              format.mBitsPerChannel == 32, format.mFormatFlags & kAudioFormatFlagIsFloat != 0,
+              format.mChannelsPerFrame == 2 else {
+            throw AudioFailure(message: "此实验版需要耳机输出为 48 kHz 双声道，请在音频 MIDI 设置中确认")
+        }
+        let settings: [String: Any] = [
+            kAudioAggregateDeviceNameKey: "Cloud III DTS Capture",
+            kAudioAggregateDeviceUIDKey: UUID().uuidString,
+            kAudioAggregateDeviceIsPrivateKey: true,
+            kAudioAggregateDeviceTapAutoStartKey: true,
+            kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: description.uuid.uuidString,
+                                             kAudioSubTapDriftCompensationKey: true]],
+        ]
+        try checkAudio(AudioHardwareCreateAggregateDevice(settings as CFDictionary, &aggregate), "建立音频通道")
+        try checkAudio(AudioDeviceCreateIOProcID(aggregate, captureCallback, UnsafeMutableRawPointer(input), &ioProc), "建立音频读取")
+        startedCapture = true
+        try checkAudio(AudioDeviceStart(aggregate, ioProc), "开始系统音频处理")
+        notification = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
+                                                               object: engine, queue: .main) { [weak self] _ in
+            guard let self, self.startedCapture, !self.stopped else { return }
+            self.onFailure?("输出设备发生变化，已恢复原声，请重新开启")
+        }
+    }
+
+    func stop() {
+        guard !stopped else { return }
+        stopped = true
+        HSSetRunning(input, false); HSSetRunning(output, false)
+        if let notification { NotificationCenter.default.removeObserver(notification) }
+        if aggregate != 0 {
+            if let ioProc { AudioDeviceStop(aggregate, ioProc); AudioDeviceDestroyIOProcID(aggregate, ioProc) }
+            AudioHardwareDestroyAggregateDevice(aggregate); aggregate = 0
+        }
+        if tap != 0 { AudioHardwareDestroyProcessTap(tap); tap = 0 }
+        engine.stop()
+        if oldOutput != 0, oldOutput != device.id, defaultOutput() == device.id {
+            try? selectDefaultOutput(oldOutput)
+        }
+        errorPipe.fileHandleForReading.readabilityHandler = nil
+        try? inputPipe.fileHandleForWriting.close()
+        try? outputPipe.fileHandleForReading.close()
+        worker.terminationHandler = nil
+        if worker.isRunning { worker.terminate() }
+        if let environment = worker.environment,
+           environment["WINEPREFIX"] == researchRoot.appendingPathComponent("Tools/wine-prefix").path {
+            let server = Process()
+            server.executableURL = researchRoot.appendingPathComponent("Tools/wine/Wine Devel.app/Contents/Resources/wine/bin/wineserver")
+            server.arguments = ["-k"]
+            server.environment = environment
+            server.standardOutput = FileHandle.nullDevice; server.standardError = FileHandle.nullDevice
+            try? server.run()
+        }
+        errorLock.lock()
+        let log = logData
+        errorLock.unlock()
+        try? log.write(to: researchRoot.appendingPathComponent("Evidence/app-worker.log"))
+    }
+}

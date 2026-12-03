@@ -1,0 +1,26 @@
+{
+  "installer": {
+    "name": "HyperX_NGENUITY_Installer_2.39.0.0.exe",
+    "url": "https://files.hyperx.com/software-installers/Ngenuity_Installer/HyperX_NGENUITY_Installer_2.39.0.0.exe",
+    "sha256": "b65a35856914e6628f5a1d64ca7c0d44822692268c0e79b5e81a2c021387295c",
+    "resources_rva": 50556,
+    "container": {
+      "name": "NGenuityInstaller.Properties.Resources.resources",
+      "flags": 1,
+      "visibility": "public",
+      "implementation_token": null,
+      "embedded": true,
+      "declared_offset": 2980496,
+      "data_length": 432076783,
+      "data_sha256": "e888576cd96f3d9ca1c6dd08d2fbbdd3c24903ba996db398fecdb4c895b16dcc",
+      "token": "0x28000002",
+      "row_offset": 25548
+    }
+  },
+  "wine": {
+    "name": "wine-devel-11.21-macos-x64.tar.xz",
+    "size": 225612636,
+    "url": "https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.21/wine-devel-11.21-macos-x64.tar.xz",
+    "sha256": "9909b486657e10ab66c7279371ae1f990345b596b3b1b3a0cf21f28af24fa0ce"
+  }
+}
