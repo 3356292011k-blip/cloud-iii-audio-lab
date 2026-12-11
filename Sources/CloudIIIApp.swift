@@ -241,6 +241,8 @@ import AVFoundation
     private let audio = AudioController()
     private var window: NSWindow?
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let path = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let icon = NSImage(contentsOf: path) { NSApp.applicationIconImage = icon }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 940, height: 700),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)

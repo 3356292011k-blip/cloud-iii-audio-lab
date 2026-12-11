@@ -1,6 +1,6 @@
 # 独立应用测试版
 
-从本仓库 Releases 下载 `CloudIIIAudioLab-0.2.0-beta.3-arm64.zip`，并核对 `SHA256SUMS.txt`。解压后将应用拖到“应用程序”。无需源码、Python、Xcode，也不需要保留项目文件夹。
+从本仓库 Releases 下载 `CloudIIIAudioLab-0.2.0-beta.4-arm64.zip`，并核对 `SHA256SUMS.txt`。解压后将应用拖到“应用程序”。无需源码、Python、Xcode，也不需要保留项目文件夹。
 
 ## 原生音效直接可用
 
@@ -46,3 +46,5 @@ beta.3 使用新版侧栏界面：左侧按“日常聆听”和“空间体验�
 当前为临时签名的实验测试版，尚无 Developer ID 签名和 Apple 公证。如果 macOS 阻止打开，确认来源与校验和后可通过“系统设置 → 隐私与安全性 → 仍要打开”确认。不要关闭系统整体安全检查。参考 https://support.apple.com/102445 。
 
 开发者在已准备本地依赖的源码目录运行 `zsh package.sh`，输出位于忽略上传的 `NativeBuild/Release/`。公开 ZIP 只包含原创应用、桥接程序、版本清单、开源许可证和第三方说明；不包含厂商 DLL、授权文件、Wine 二进制或个人运行目录。
+
+beta.4 加入红白 HX / 耳机图标，应用包、Finder 与 Dock 使用同一图标资源，保留 beta.3 界面及 beta.2 音效保护。

@@ -1,5 +1,7 @@
 # Cloud III Audio Lab
 
+<img src="Assets/AppIcon-v1.png" width="112" alt="Cloud III Audio Lab 图标">
+
 **在 Apple Silicon Mac 上，为 HyperX Cloud III 提供原生系统音效、耳机虚拟声源和可选的官方 DTS 处理。**
 
 A standalone native macOS audio app with open-source EQ, bass presets, virtual headphone sources, and an optional local bridge to the original DTS core.

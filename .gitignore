@@ -11,3 +11,5 @@ Research/Outputs/
 .env.*
 !.env.example
 *.log
+
+Assets/*.iconset/

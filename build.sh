@@ -8,7 +8,8 @@ app_dir="$build_dir/CloudIIIAudioLab.app"
 # Swift module caches contain absolute paths and cannot be reused after a move.
 cache_key=$(printf '%s' "$PWD" | shasum -a 256)
 module_cache="Research/Tools/swift-cache/${cache_key%% *}"
-mkdir -p "$app_dir/Contents/MacOS" "$module_cache"
+mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources" "$module_cache"
+cp Assets/AppIcon-v1.icns "$app_dir/Contents/Resources/AppIcon.icns"
 clang -O2 -std=c11 -mmacosx-version-min=14.4 -c Sources/AudioQueue.c -o "$build_dir/AudioQueue.o"
 clang++ -O2 -std=c++17 -mmacosx-version-min=14.4 -c Sources/NativeFX.cpp -o "$build_dir/NativeFX.o"
 swiftc -swift-version 5 -O -target arm64-apple-macos14.4 -module-cache-path "$module_cache" \
@@ -26,6 +27,7 @@ cat > "$app_dir/Contents/Info.plist" <<'PLIST'
 <key>CFBundleVersion</key><string>1</string>
 <key>CFBundleShortVersionString</key><string>0.1</string>
 <key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
 <key>LSMinimumSystemVersion</key><string>14.4</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSAudioCaptureUsageDescription</key><string>将正在播放的系统声音经过所选音效处理后送到你的耳机。音频仅在本机处理，不会保存或上传。</string>
