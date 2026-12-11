@@ -33,9 +33,9 @@ import AVFoundation
     @Published var preparing = false
     @Published var active = false
     @Published var status = "连接耳机后，开启系统音频处理"
-    @Published var gain: Float = 0.7 { didSet {
-        if let pipeline { HSSetGain(pipeline.output, gain * (pending == nil ? 1 : 1 - mixFraction)) }
-        if let pending { HSSetGain(pending.output, gain * mixFraction) }
+    @Published var gain: Float = 1.0 { didSet {
+        if let pipeline { pipeline.setGain(gain * (pending == nil ? 1 : 1 - mixFraction)) }
+        if let pending { pending.setGain(gain * mixFraction) }
     } }
     @Published var detail = "48 kHz · 双声道"
     private var pipeline: AudioPipeline?
@@ -62,7 +62,7 @@ import AVFoundation
         preparing = true; status = "正在准备" + preset.title + "…"
         writeState("preparing")
         do {
-            let instance = try AudioPipeline(device: device, gain: gain, preset: preset)
+            let instance = try AudioPipeline(device: device, gain: 0, preset: preset)
             pipeline = instance
             instance.setAngle(angle)
             instance.onReady = { [weak self, weak instance] in
@@ -70,6 +70,7 @@ import AVFoundation
                 self.preparing = false; self.active = true; self.started = Date()
                 self.status = self.preset.title + "已开启"
                 instance.setAmount(self.amount)
+                self.fadeIn(instance)
                 self.writeState("active")
                 self.timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.updateStats() } }
             }
@@ -92,13 +93,25 @@ import AVFoundation
         detail = "48 kHz · 双声道"
         writeState("idle")
     }
+    private func fadeIn(_ instance: AudioPipeline) {
+        var step = 0
+        let expected = ObjectIdentifier(instance)
+        transition = Timer.scheduledTimer(withTimeInterval: 0.01, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, let current = self.pipeline, ObjectIdentifier(current) == expected, self.pending == nil else { timer.invalidate(); return }
+                step += 1
+                current.setGain(self.gain * min(1, Float(step) / 10))
+                if step >= 10 { timer.invalidate(); self.transition = nil }
+            }
+        }
+    }
     private func switchPreset() {
         guard active || preparing else { return }
         guard active, let current = pipeline else { stop(); start(); return }
         transition?.invalidate(); transition = nil
         mixFraction = 0
         pending?.stop(); pending = nil
-        HSSetGain(current.output, gain)
+        current.setGain(gain)
         preparing = false
         guard preset != current.preset else { status = current.preset.title + "已开启"; return }
         if preset == .dts && !runtimeReady {
@@ -131,7 +144,7 @@ import AVFoundation
         pending?.stop(); pending = nil
         preparing = false
         if let pipeline {
-            HSSetGain(pipeline.output, gain)
+            pipeline.setGain(gain)
             ignoreSelection = true; preset = pipeline.preset; ignoreSelection = false
             status = "切换未完成，保留当前音效：" + message
             writeState("active", status)
@@ -144,7 +157,7 @@ import AVFoundation
             MainActor.assumeIsolated {
                 guard let self, let next = self.pending, let current = self.pipeline,
                       ObjectIdentifier(current) == expectedCurrent, ObjectIdentifier(next) == expectedNext else { timer.invalidate(); return }
-                if HSFrameCount(next.output) < 2048 {
+                if HSFrameCount(next.output) < 2048 || !next.levelReady {
                     warmup += 1
                     if warmup > 100 { self.cancelSwitch("新音效未返回音频") }
                     return
@@ -152,8 +165,8 @@ import AVFoundation
                 step += 1
                 let fraction = min(1, Float(step) / 16)
                 self.mixFraction = fraction
-                HSSetGain(current.output, self.gain * (1 - fraction))
-                HSSetGain(next.output, self.gain * fraction)
+                current.setGain(self.gain * (1 - fraction))
+                next.setGain(self.gain * fraction)
                 if fraction == 1 {
                     timer.invalidate(); self.transition = nil
                     next.inheritOutputHistory(from: current)
@@ -192,6 +205,7 @@ import AVFoundation
         let captured = HSFrameCount(pipeline.input), processed = HSFrameCount(pipeline.output)
         let stats: [String: Any] = ["captured_frames": captured, "processed_frames": processed,
                                   "preset": pipeline.preset.rawValue, "source_position": pipeline.sourcePosition,
+                                  "matching_gain_db": pipeline.matchingGainDB, "peak_ceiling_db": -1,
                                   "input_dropped": HSDroppedFrames(pipeline.input),
                                   "output_dropped": HSDroppedFrames(pipeline.output),
                                   "uptime_seconds": Date().timeIntervalSince(started)]

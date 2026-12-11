@@ -16,7 +16,7 @@ HSQueue *HSCreateQueue(void) {
     if (q) {
         atomic_init(&q->read, 0); atomic_init(&q->write, 0);
         atomic_init(&q->frames, 0); atomic_init(&q->dropped, 0);
-        atomic_init(&q->running, true); atomic_init(&q->gain, 0.7f);
+        atomic_init(&q->running, true); atomic_init(&q->gain, 1.0f);
     }
     return q;
 }
@@ -75,7 +75,7 @@ void HSCapture(HSQueue *q, const AudioBufferList *b) {
     atomic_store_explicit(&q->write, w + take, memory_order_release);
 }
 static float safeSample(float value, float gain) {
-    return isfinite(value) ? fmaxf(-1, fminf(1, value * gain)) : 0;
+    return isfinite(value) ? value * gain : 0; // Final post-effect limiter handles peaks.
 }
 void HSRender(HSQueue *q, AudioBufferList *b, uint32_t n) {
     uint64_t rd = atomic_load_explicit(&q->read, memory_order_relaxed);

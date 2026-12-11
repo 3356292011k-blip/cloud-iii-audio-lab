@@ -8,6 +8,13 @@ HSFX *HSFXCreate(int preset);
 void HSFXDestroy(HSFX *fx);
 void HSFXSetAmount(HSFX *fx, float amount);
 void HSFXProcess(HSFX *fx, float *left, float *right, size_t frames);
+typedef struct HSLevel HSLevel;
+HSLevel *HSLevelCreate(void);
+void HSLevelDestroy(HSLevel *level);
+void HSLevelReference(HSLevel *level, const float *left, const float *right, size_t frames);
+void HSLevelProcessed(HSLevel *level, const float *left, const float *right, size_t frames);
+float HSLevelGainDB(HSLevel *level);
+int HSLevelReady(HSLevel *level);
 #ifdef __cplusplus
 }
 #endif

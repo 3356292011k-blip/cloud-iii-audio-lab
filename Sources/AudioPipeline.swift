@@ -92,6 +92,12 @@ final class AudioPipeline {
     let output: OpaquePointer
     let preset: EffectPreset
     private var fx: OpaquePointer?
+    private var protection: OutputProtection?
+    private var reference: LevelReference?
+    private var outputGain: Float = 1
+    var levelReady: Bool { reference.map { HSLevelReady($0.pointer) != 0 } ?? false }
+    var matchingGainDB: Float { protection?.compensation.globalGain ?? 0 }
+    func setGain(_ gain: Float) { outputGain = gain; protection?.setGain(gain) }
     private var environmentNode: AVAudioEnvironmentNode?
     private var reverbNode: AVAudioUnitReverb?
     private var orbitTimer: Timer?
@@ -137,7 +143,10 @@ final class AudioPipeline {
             throw AudioFailure(message: "无法分配音频缓冲区")
         }
         self.input = input; self.output = output; self.device = device; self.preset = preset
-        HSSetGain(output, gain)
+        HSSetGain(output, 1)
+        outputGain = gain
+        guard let meter = LevelReference() else { throw AudioFailure(message: "无法分配响度缓冲区") }
+        reference = meter
     }
 
     deinit {
@@ -222,6 +231,7 @@ final class AudioPipeline {
                 if !available { usleep(500); continue }
                 left.withUnsafeMutableBufferPointer { l in
                     right.withUnsafeMutableBufferPointer { r in
+                        if let reference { HSLevelReference(reference.pointer, l.baseAddress!, r.baseAddress!, 1024) }
                         HSFXProcess(fx, l.baseAddress!, r.baseAddress!, 1024)
                         _ = HSPushPlanar(output, l.baseAddress!, r.baseAddress!, 1024)
                     }
@@ -239,6 +249,11 @@ final class AudioPipeline {
                     r.withUnsafeMutableBufferPointer { right in HSPopPlanar(input, left.baseAddress!, right.baseAddress!, 1024) }
                 }
                 if !available { usleep(1000); continue }
+                if let reference {
+                    l.withUnsafeBufferPointer { left in r.withUnsafeBufferPointer { right in
+                        HSLevelReference(reference.pointer, left.baseAddress!, right.baseAddress!, 1024)
+                    } }
+                }
                 do {
                     try l.withUnsafeBytes { try inputPipe.fileHandleForWriting.write(contentsOf: Data($0)) }
                     try r.withUnsafeBytes { try inputPipe.fileHandleForWriting.write(contentsOf: Data($0)) }
@@ -272,6 +287,10 @@ final class AudioPipeline {
         try checkAudio(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global,
                                             0, &outputID, UInt32(MemoryLayout<AudioObjectID>.size)), "连接耳机")
         let stereo = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
+        guard let reference else { throw AudioFailure(message: "响度匹配未准备好") }
+        let protection = try OutputProtection(engine: engine, meter: reference, matchingEnabled: preset != .natural)
+        self.protection = protection
+        protection.setGain(outputGain)
         let queue = output
         let binaural = preset.binaural
         let sourceFormat = binaural ? AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)! : stereo
@@ -289,7 +308,7 @@ final class AudioPipeline {
             environment.reverbParameters.enable = false
             engine.attach(environment)
             engine.connect(node, to: environment, format: sourceFormat)
-            engine.connect(environment, to: engine.mainMixerNode, format: stereo)
+            engine.connect(environment, to: protection.bus, format: stereo)
             node.renderingAlgorithm = .HRTFHQ
             node.position = AVAudio3DPoint(x: 0, y: 0, z: -1)
             environmentNode = environment
@@ -308,11 +327,12 @@ final class AudioPipeline {
             reverb.wetDryMix = 7
             engine.attach(reverb)
             engine.connect(node, to: reverb, format: stereo)
-            engine.connect(reverb, to: engine.mainMixerNode, format: stereo)
+            engine.connect(reverb, to: protection.bus, format: stereo)
             reverbNode = reverb
         } else {
-            engine.connect(node, to: engine.mainMixerNode, format: stereo)
+            engine.connect(node, to: protection.bus, format: stereo)
         }
+        protection.startMatching()
         engine.prepare()
         try engine.start()
         var pid = getpid()
@@ -367,6 +387,7 @@ final class AudioPipeline {
         }
         if tap != 0 { AudioHardwareDestroyProcessTap(tap); tap = 0 }
         engine.stop()
+        protection?.stop()
         if oldOutput != 0, oldOutput != device.id, defaultOutput() == device.id {
             try? selectDefaultOutput(oldOutput)
         }

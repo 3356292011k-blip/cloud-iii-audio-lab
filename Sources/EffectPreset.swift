@@ -21,7 +21,7 @@ enum EffectPreset: Int, CaseIterable, Identifiable {
         switch self {
         case .natural: return "保持原始左右声道，不加房间效果。"
         case .music: return "轻微增加低频温度，柔化高频。"
-        case .bass: return "增强低频，预留音量余量。"
+        case .bass: return "增强低频，自动匹配整体响度。"
         case .subBass: return "更强的低频重量；从较低音量开始试听。"
         case .voice: return "减少低频遮盖，突出人声区域。"
         case .cinema: return "低频、明亮度、立体声扩展和少量混响。"

@@ -12,3 +12,8 @@ swiftc -O -module-cache-path "$module_cache" Sources/PCMFramer.swift Sources/PCM
 
 clang++ -O2 -std=c++17 Sources/NativeFX.cpp Sources/NativeFXTest.cpp -o "$build_dir/native-fx-test"
 "$build_dir/native-fx-test"
+clang++ -O2 -std=c++17 Sources/NativeFX.cpp Sources/LoudnessTest.cpp -o "$build_dir/loudness-test"
+"$build_dir/loudness-test"
+clang++ -O2 -std=c++17 -c Sources/NativeFX.cpp -o "$build_dir/NativeFX.o"
+swiftc -swift-version 5 -O -module-cache-path "$module_cache" -import-objc-header Sources/AudioQueue.h Sources/OutputProtection.swift Sources/OutputProtectionTest.swift "$build_dir/NativeFX.o" -lc++ -framework AVFoundation -framework AudioToolbox -o "$build_dir/output-protection-test"
+"$build_dir/output-protection-test"

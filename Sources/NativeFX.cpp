@@ -6,7 +6,7 @@
 struct HSFX {
     signalsmith::filters::BiquadStatic<float> filters[2][3];
     std::atomic<float> amount{0.65f};
-    float mix=0.65f, headroom=1, width=1;
+    float mix=0.65f, width=1;
     int preset;
     HSFX(int mode):preset(mode) {
         float boost=0;
@@ -21,8 +21,7 @@ struct HSFX {
                 case 6: width=1.5f; break;
             }
         }
-        if (boost>0) headroom=std::pow(10.0f,-boost/20)*0.95f;
-        if (width>1) headroom/=width;
+        (void)boost; // Loudness matching and peak protection live after all effects.
     }
 };
 extern "C" HSFX *HSFXCreate(int preset) { return new(std::nothrow) HSFX(preset); }
@@ -41,9 +40,51 @@ extern "C" void HSFXProcess(HSFX *fx,float *left,float *right,size_t n) {
             wet[ch]=value;
         }
         float mid=(wet[0]+wet[1])*0.5f,side=(wet[0]-wet[1])*0.5f*fx->width;
-        wet[0]=(mid+side)*fx->headroom;wet[1]=(mid-side)*fx->headroom;
+        wet[0]=mid+side;wet[1]=mid-side;
         fx->mix+=0.001f*(target-fx->mix);
         left[i]=dry[0]+fx->mix*(wet[0]-dry[0]);
         right[i]=dry[1]+fx->mix*(wet[1]-dry[1]);
     }
+}
+
+// A light perceptual weighting for level matching, not a certified LUFS meter.
+struct HSLevelStream {
+    signalsmith::filters::BiquadStatic<float> highpass[2], shelf[2];
+    double average=0;
+    std::atomic<double> energy{0};
+    std::atomic<unsigned long long> frames{0};
+    HSLevelStream() {
+        for(int c=0;c<2;++c) {highpass[c].highpass(100.0/48000);shelf[c].highShelfDb(1500.0/48000,4);}
+    }
+    void push(const float *left,const float *right,size_t count) {
+        constexpr double decay=0.999940478;
+        for(size_t i=0;i<count;++i) {
+            float values[2]={left[i],right[i]};double sum=0;
+            for(int c=0;c<2;++c) {
+                float v=std::isfinite(values[c])?std::fmax(-32,std::fmin(32,values[c])):0;
+                v=shelf[c](highpass[c](v));sum+=double(v)*v*0.5;
+            }
+            average=decay*average+(1-decay)*sum;
+        }
+        energy.store(average,std::memory_order_relaxed);
+        frames.fetch_add(count,std::memory_order_relaxed);
+    }
+};
+struct HSLevel { HSLevelStream reference, processed; float gainDB=0; };
+extern "C" HSLevel *HSLevelCreate() {return new(std::nothrow) HSLevel;}
+extern "C" void HSLevelDestroy(HSLevel *level) {delete level;}
+extern "C" void HSLevelReference(HSLevel *level,const float *l,const float *r,size_t n) {if(level)level->reference.push(l,r,n);}
+extern "C" void HSLevelProcessed(HSLevel *level,const float *l,const float *r,size_t n) {if(level)level->processed.push(l,r,n);}
+extern "C" float HSLevelGainDB(HSLevel *level) {
+    if(!level)return 0;
+    double in=level->reference.energy.load(std::memory_order_relaxed),out=level->processed.energy.load(std::memory_order_relaxed);
+    if(level->reference.frames.load()<2048 || level->processed.frames.load()<2048 || in<1e-6 || out<1e-6)return level->gainDB;
+    float target=std::fmax(-12,std::fmin(6,10*std::log10(in/out)));
+    level->gainDB+=(target<level->gainDB?0.5f:0.12f)*(target-level->gainDB);
+    return level->gainDB;
+}
+
+extern "C" int HSLevelReady(HSLevel *level) {
+    if(!level || level->reference.frames.load()<12000 || level->processed.frames.load()<12000)return 0;
+    return level->reference.energy.load()<1e-6 || level->processed.energy.load()>=1e-6;
 }

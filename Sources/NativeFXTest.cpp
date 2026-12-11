@@ -22,7 +22,7 @@ int main() {
             for(int i=0;i<1024;++i) {state=state*1664525+1013904223;l[i]=float(int(state>>8)-8388608)/8388608;r[i]=-l[i];}
             if(block==0) {l[0]=NAN;r[1]=INFINITY;}
             HSFXProcess(fx,l,r,1024);
-            for(int i=0;i<1024;++i) assert(std::isfinite(l[i]) && std::isfinite(r[i]) && std::fabs(l[i])<1.5f && std::fabs(r[i])<1.5f);
+            for(int i=0;i<1024;++i) assert(std::isfinite(l[i]) && std::isfinite(r[i]) && std::fabs(l[i])<8 && std::fabs(r[i])<8);
         }
         HSFXDestroy(fx);
     }
