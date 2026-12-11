@@ -16,3 +16,6 @@ void HSRender(HSQueue *queue, AudioBufferList *buffers, uint32_t frames);
 uint64_t HSFrameCount(HSQueue *queue);
 uint64_t HSDroppedFrames(HSQueue *queue);
 size_t HSAvailableFrames(HSQueue *queue);
+
+#include "NativeFX.h"
+void HSRenderMono(HSQueue *queue, AudioBufferList *buffers, uint32_t frames);

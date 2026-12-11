@@ -1,8 +1,8 @@
 # Cloud III Audio Lab
 
-**在 Apple Silicon Mac 上，为 HyperX Cloud III 有线耳机提供实验性的系统空间音频处理。**
+**在 Apple Silicon Mac 上，为 HyperX Cloud III 提供原生系统音效、耳机虚拟声源和可选的官方 DTS 处理。**
 
-A native SwiftUI macOS audio app for HyperX Cloud III, with a local bridge to the original DTS processing core.
+A standalone native macOS audio app with open-source EQ, bass presets, virtual headphone sources, and an optional local bridge to the original DTS core.
 
 由 [Klavier (@3356292011k-blip)](https://github.com/3356292011k-blip) 创建和维护。
 
@@ -10,14 +10,24 @@ A native SwiftUI macOS audio app for HyperX Cloud III, with a local bridge to th
 
 Cloud III 的官方 NGENUITY 控制软件目前只支持 Windows。本项目围绕「在 Mac 上体验耳机的 DTS 空间音效」构建原生界面、系统音频采集、实时缓冲与本地处理桥接。
 
-界面和音频路由由 SwiftUI、Core Audio 与 AVAudioEngine 实现；空间处理调用用户自行取得的官方 NGENUITY Legacy 中未经修改的 DTS Eagle / I3DA 核心，经 Wine / Rosetta 在本机运行。
+界面和音频路由由 SwiftUI、Core Audio 与 AVAudioEngine 实现。原生模式使用 MIT 授权的 Signalsmith DSP 滤波器及系统混响/HRTF；可选 DTS 模式调用用户自行取得的官方 NGENUITY Legacy 中未经修改的 DTS 核心，经 Wine / Rosetta 在本机运行。
 
 项目为独立实验作品，与 HyperX、HP、DTS 无隶属关系，也不是官方发布的 Mac 版 NGENUITY。
+
+## Mac 应用下载
+
+在 [GitHub Releases](https://github.com/3356292011k-blip/cloud-iii-audio-lab/releases) 下载独立测试版 ZIP，解压后将 `.app` 放入“应用程序”。无需源码、Python 或 Xcode，也无需保留项目文件夹。
+
+原生音效下载即可使用，无需 DTS、Wine 或 Rosetta。只有选择“官方 DTS 空间”时，才需要在应用内导入自行取得的 NGENUITY Legacy **2.39.0.0** 安装器，并下载约 226 MB 的 Wine。可选运行文件保存在 Application Support 中，之后无需保留安装器。
+
+下载包不包含 DTS DLL、授权文件或 Wine。需要 Apple Silicon、macOS 14.4+ 和 Cloud III USB 声卡；Rosetta 仅用于 DTS 模式。当前采用本机临时签名，**尚未经过 Apple 公证**，首次打开说明与运行条件见 [下载版说明](docs/DOWNLOAD.md)。
 
 ## 已实现
 
 - 检测 Cloud III USB 声卡并选择耳机输出。
-- 开启、关闭双声道系统音频的空间处理，调节输出音量。
+- 十种模式：自然原声、温暖音乐、低音增强、超重低音、人声清晰、影院声场、宽立体声、环绕定位、360° 旋转声源、官方 DTS 空间。
+- 播放中直接选择新模式，后台准备后交叉淡化；切换失败保留当前音效，无需手动关开。
+- 原生音色强度、输出音量和虚拟声源方向可调。
 - 排除应用自身的输出，防止音频反馈。
 - 使用无锁队列连接系统音频、处理宿主与耳机输出。
 - 正常关闭时停止处理，并在合适条件下恢复原输出设备。
@@ -31,8 +41,11 @@ Cloud III 的官方 NGENUITY 控制软件目前只支持 Windows。本项目围�
 flowchart LR
     A[其他应用的系统音频] --> B[Core Audio 私有进程 tap]
     B --> C[无锁输入队列]
-    C --> D[本地 DTS 流式宿主]
-    D --> E[无锁输出队列]
+    C --> D{音效模式}
+    D --> N[原生开源 DSP]
+    D --> W[可选 DTS 流式宿主]
+    N --> E[无锁输出队列]
+    W --> E
     E --> F[AVAudioEngine]
     F --> G[Cloud III USB 声卡]
 ```
@@ -42,10 +55,11 @@ flowchart LR
 - Apple Silicon Mac，macOS 14.4 或以上。
 - Cloud III 有线版及随附 USB-C 声卡；当前验证型号为 `03F0:089D`。
 - 当前处理格式为 **48 kHz、双声道**；暂不接收游戏原生 7.1 离散输入。
-- 需要 macOS 系统音频录制权限，以及本机已有的 Rosetta 支持。
+- 需要 macOS 系统音频录制权限；只有 DTS 模式需要 Rosetta。
 - 处理和兼容层会增加播放延迟，尚未完成端到端延迟测量。
 - 暂不提供 EQ 编辑、麦克风处理、固件更新、RGB 或完整的 NGENUITY 设备管理。
-- 当前为源码构建的本机实验版，应用依赖构建时的项目目录，尚未制作独立安装包。
+- 提供独立 ZIP 下载，未经过 Apple 公证；源码构建版本仍可使用项目内依赖。
+- 环绕定位和 360° 模式将双声道合为单一虚拟声源，用耳机 HRTF 定位或旋转；无头部追踪，不是游戏原生 7.1 离散渲染。
 
 ## 从源码构建
 
@@ -70,7 +84,7 @@ open NativeBuild/CloudIIIAudioLab.app
 
 应用优先查找自身所在项目的 `Research` 目录，构建时记录的路径仅作备用。可用 `CLOUD_III_BUILD_DIR` 指定独立构建目录。使用当前版本构建后，保持 `NativeBuild` 与完整 `Research` 目录的相对位置即可移动整个项目；单独复制 `.app` 仍不会包含运行依赖。DTS 宿主通过项目内的相对 Wine 盘符访问运行文件，支持中文项目路径。
 
-使用时连接耳机、允许 USB 配件连接，在应用内点击「开启 DTS 系统音效」，并允许 macOS 请求的系统音频权限。点击关闭会恢复原声。
+使用时连接耳机、允许 USB 配件连接，在应用内选择音效并开启，允许 macOS 请求的系统音频权限；播放中可以直接切换预设。点击关闭会恢复原声。
 
 ## 测试
 

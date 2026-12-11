@@ -98,3 +98,23 @@ void HSRender(HSQueue *q, AudioBufferList *b, uint32_t n) {
     }
     atomic_store_explicit(&q->read, rd + take, memory_order_release);
 }
+
+// One mono HRTF source consumes both channels at the same sample position.
+void HSRenderMono(HSQueue *q, AudioBufferList *b, uint32_t n) {
+    uint64_t rd=atomic_load_explicit(&q->read,memory_order_relaxed);
+    uint64_t w=atomic_load_explicit(&q->write,memory_order_acquire);
+    size_t take=n<(w-rd)?n:(size_t)(w-rd);
+    float gain=atomic_load_explicit(&q->gain,memory_order_relaxed);
+    for(uint32_t buffer=0;buffer<b->mNumberBuffers;++buffer) {
+        AudioBuffer *a=&b->mBuffers[buffer];
+        if(!a->mData) continue;
+        float *samples=a->mData;
+        size_t capacity=a->mDataByteSize/sizeof(float);
+        for(uint32_t i=0;i<n;++i) {
+            float v=i<take?(q->left[(rd+i)&MASK]+q->right[(rd+i)&MASK])*0.5f:0;
+            for(uint32_t c=0;c<a->mNumberChannels && i*a->mNumberChannels+c<capacity;++c)
+                samples[i*a->mNumberChannels+c]=safeSample(v,gain);
+        }
+    }
+    atomic_store_explicit(&q->read,rd+take,memory_order_release);
+}

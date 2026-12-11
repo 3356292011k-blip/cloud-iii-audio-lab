@@ -35,6 +35,8 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--mode", choices=["smoke", "controls", "render-off", "render-on", "stream"], default="smoke")
 parser.add_argument("--input-wave", type=Path)
 parser.add_argument("--label", default="")
+parser.add_argument("--spatial", choices=["on", "off"], default="on")
+parser.add_argument("--room", choices=["game", "entertainment", "sports"], default="game")
 options = parser.parse_args()
 mode = options.mode
 if options.label and not re.fullmatch("[a-z0-9_-]+", options.label):
@@ -115,8 +117,8 @@ if render:
         ("Eagle-Apo Mode Speaker string", "SFX:APO4-Game1:APO4-Headphone"),
         ("Eagle-Output Device", 1),
         ("Eagle-Bypass Enable", 0),
-        ("Eagle-I3DA Room Index", "Eagle-I3DA Room Game"),
-        ("Eagle-I3DA Enable", 1 if mode in ("render-on", "stream") else 0),
+        ("Eagle-I3DA Room Index", "Eagle-I3DA Room " + options.room.title()),
+        ("Eagle-I3DA Enable", 1 if mode in ("render-on", "stream") and options.spatial == "on" else 0),
     ]
     for index, (key, value) in enumerate(settings):
         blob(f"key{index}", key.encode() + b"\0")

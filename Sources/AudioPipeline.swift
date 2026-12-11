@@ -4,6 +4,9 @@ import AudioToolbox
 import AVFoundation
 
 let researchRoot: URL = {
+    if Bundle.main.object(forInfoDictionaryKey: "CloudIIIStandalone") as? Bool == true {
+        return RuntimeSetup.root
+    }
     if let configured = ProcessInfo.processInfo.environment["CLOUD_III_RESEARCH_ROOT"], !configured.isEmpty {
         return URL(fileURLWithPath: configured, isDirectory: true)
     }
@@ -87,6 +90,19 @@ private let captureCallback: AudioDeviceIOProc = { _, _, input, _, _, _, context
 final class AudioPipeline {
     let input: OpaquePointer
     let output: OpaquePointer
+    let preset: EffectPreset
+    private var fx: OpaquePointer?
+    private var environmentNode: AVAudioEnvironmentNode?
+    private var reverbNode: AVAudioUnitReverb?
+    private var orbitTimer: Timer?
+    private var sourceAngle: Float = 0
+    func setAmount(_ value: Float) { if let fx { HSFXSetAmount(fx, value) } }
+    func setAngle(_ degrees: Float) {
+        sourceAngle = degrees
+        guard preset == .surround, let source else { return }
+        let radians = degrees * .pi / 180
+        source.position = AVAudio3DPoint(x: sin(radians), y: 0, z: -cos(radians))
+    }
     let device: HeadphoneDevice
     let engine = AVAudioEngine()
     let worker = Process()
@@ -98,6 +114,14 @@ final class AudioPipeline {
     private var aggregate: AudioObjectID = 0
     private var ioProc: AudioDeviceIOProcID?
     private var oldOutput: AudioObjectID = 0
+    func inheritOutputHistory(from previous: AudioPipeline) {
+        oldOutput = previous.oldOutput
+        previous.oldOutput = 0
+    }
+    var sourcePosition: [Float] {
+        guard let source else { return [] }
+        return [source.position.x, source.position.y, source.position.z]
+    }
     private var stopped = false
     private var startedCapture = false
     private var ready = false
@@ -108,24 +132,37 @@ final class AudioPipeline {
     var onReady: (() -> Void)?
     var onFailure: ((String) -> Void)?
 
-    init(device: HeadphoneDevice, gain: Float) throws {
+    init(device: HeadphoneDevice, gain: Float, preset: EffectPreset = .dts) throws {
         guard let input = HSCreateQueue(), let output = HSCreateQueue() else {
             throw AudioFailure(message: "无法分配音频缓冲区")
         }
-        self.input = input; self.output = output; self.device = device
+        self.input = input; self.output = output; self.device = device; self.preset = preset
         HSSetGain(output, gain)
     }
 
     deinit {
         stop()
         HSDestroyQueue(input); HSDestroyQueue(output)
+        if let fx { HSFXDestroy(fx) }
     }
 
     func prepare() throws {
+        if preset != .dts {
+            guard let processor = HSFXCreate(Int32(preset.rawValue)) else { throw AudioFailure(message: "无法准备音效") }
+            fx = processor
+            startNativeThread()
+            try startCapture()
+            ready = true
+            onReady?()
+            return
+        }
         let wine = researchRoot.appendingPathComponent("Tools/wine/Wine Devel.app/Contents/Resources/wine/bin/wine")
-        let executable = researchRoot.appendingPathComponent("Tools/dts-stream.exe")
+        let workerName = "dts-stream.exe"
+        let executable = RuntimeSetup.isStandalone
+            ? Bundle.main.resourceURL!.appendingPathComponent(workerName)
+            : researchRoot.appendingPathComponent("Tools/" + workerName)
         guard FileManager.default.isExecutableFile(atPath: wine.path), FileManager.default.fileExists(atPath: executable.path) else {
-            throw AudioFailure(message: "应用运行文件缺失，请从原项目目录重新构建")
+            throw AudioFailure(message: "运行环境尚未准备好，请先导入官方安装器")
         }
         worker.executableURL = wine
         worker.arguments = [executable.path]
@@ -175,6 +212,24 @@ final class AudioPipeline {
         }
     }
 
+    private func startNativeThread() {
+        DispatchQueue.global(qos: .userInteractive).async { [self] in
+            var left = [Float](repeating: 0, count: 1024), right = [Float](repeating: 0, count: 1024)
+            while HSIsRunning(input) {
+                let available = left.withUnsafeMutableBufferPointer { l in
+                    right.withUnsafeMutableBufferPointer { r in HSPopPlanar(input, l.baseAddress!, r.baseAddress!, 1024) }
+                }
+                if !available { usleep(500); continue }
+                left.withUnsafeMutableBufferPointer { l in
+                    right.withUnsafeMutableBufferPointer { r in
+                        HSFXProcess(fx, l.baseAddress!, r.baseAddress!, 1024)
+                        _ = HSPushPlanar(output, l.baseAddress!, r.baseAddress!, 1024)
+                    }
+                }
+            }
+        }
+    }
+
     private func startPipeThreads() {
         DispatchQueue.global(qos: .userInteractive).async { [self] in
             var l = [Float](repeating: 0, count: 1024)
@@ -218,13 +273,46 @@ final class AudioPipeline {
                                             0, &outputID, UInt32(MemoryLayout<AudioObjectID>.size)), "连接耳机")
         let stereo = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
         let queue = output
-        let node = AVAudioSourceNode(format: stereo) { _, _, count, buffers in
-            HSRender(queue, buffers, count)
+        let binaural = preset.binaural
+        let sourceFormat = binaural ? AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)! : stereo
+        let node = AVAudioSourceNode(format: sourceFormat) { _, _, count, buffers in
+            if binaural { HSRenderMono(queue, buffers, count) }
+            else { HSRender(queue, buffers, count) }
             return noErr
         }
         source = node
         engine.attach(node)
-        engine.connect(node, to: engine.mainMixerNode, format: stereo)
+        if binaural {
+            let environment = AVAudioEnvironmentNode()
+            environment.outputType = .headphones
+            environment.distanceAttenuationParameters.rolloffFactor = 0
+            environment.reverbParameters.enable = false
+            engine.attach(environment)
+            engine.connect(node, to: environment, format: sourceFormat)
+            engine.connect(environment, to: engine.mainMixerNode, format: stereo)
+            node.renderingAlgorithm = .HRTFHQ
+            node.position = AVAudio3DPoint(x: 0, y: 0, z: -1)
+            environmentNode = environment
+            setAngle(sourceAngle)
+            if preset == .orbit {
+                let began = Date()
+                orbitTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+                    guard let self, let source = self.source else { return }
+                    let angle = Float(Date().timeIntervalSince(began)) * .pi / 10
+                    source.position = AVAudio3DPoint(x: sin(angle), y: 0, z: -cos(angle))
+                }
+            }
+        } else if preset == .cinema {
+            let reverb = AVAudioUnitReverb()
+            reverb.loadFactoryPreset(.mediumRoom)
+            reverb.wetDryMix = 7
+            engine.attach(reverb)
+            engine.connect(node, to: reverb, format: stereo)
+            engine.connect(reverb, to: engine.mainMixerNode, format: stereo)
+            reverbNode = reverb
+        } else {
+            engine.connect(node, to: engine.mainMixerNode, format: stereo)
+        }
         engine.prepare()
         try engine.start()
         var pid = getpid()
@@ -270,6 +358,7 @@ final class AudioPipeline {
     func stop() {
         guard !stopped else { return }
         stopped = true
+        orbitTimer?.invalidate(); orbitTimer = nil
         HSSetRunning(input, false); HSSetRunning(output, false)
         if let notification { NotificationCenter.default.removeObserver(notification) }
         if aggregate != 0 {

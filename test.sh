@@ -9,3 +9,6 @@ clang -O2 -std=c11 Sources/AudioQueue.c Sources/AudioQueueTest.c -o "$build_dir/
 "$build_dir/audio-queue-test"
 swiftc -O -module-cache-path "$module_cache" Sources/PCMFramer.swift Sources/PCMFramerTest.swift -o "$build_dir/pcm-framer-test"
 "$build_dir/pcm-framer-test"
+
+clang++ -O2 -std=c++17 Sources/NativeFX.cpp Sources/NativeFXTest.cpp -o "$build_dir/native-fx-test"
+"$build_dir/native-fx-test"

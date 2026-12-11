@@ -1,0 +1,2 @@
+# Preserve upstream formatting in vendored DSP headers.
+Sources/ThirdParty/SignalsmithDSP/* -whitespace
