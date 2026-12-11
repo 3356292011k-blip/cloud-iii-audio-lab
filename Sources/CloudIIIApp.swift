@@ -32,7 +32,7 @@ import AVFoundation
     @Published var selected: AudioObjectID = 0
     @Published var preparing = false
     @Published var active = false
-    @Published var status = "连接耳机后，开启系统音频处理"
+    @Published var status = "准备就绪，选择音效后开启"
     @Published var gain: Float = 1.0 { didSet {
         if let pipeline { pipeline.setGain(gain * (pending == nil ? 1 : 1 - mixFraction)) }
         if let pending { pending.setGain(gain * mixFraction) }
@@ -229,124 +229,55 @@ import AVFoundation
             player?.play()
         } catch { status = "试听文件无法打开：\(error.localizedDescription)" }
     }
+    var visualSourceAngle: Double {
+        guard pipeline?.preset.binaural == true, let position = pipeline?.sourcePosition, position.count == 3 else { return 0 }
+        return atan2(Double(position[0]), -Double(position[2])) * 180 / .pi
+    }
     func stopDemo() { player?.stop() }
 }
 
-struct ContentView: View {
-    @StateObject private var audio = AudioController()
-    var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            HStack(spacing: 14) {
-                Image(systemName: "headphones").font(.system(size: 34, weight: .light)).foregroundStyle(.red)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Cloud III Audio Lab").font(.system(size: 25, weight: .semibold))
-                    Text("原生音效 · 可选 DTS 核心 · macOS 实验版").font(.subheadline).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Text("实验版").font(.caption.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(.red.opacity(0.12)).clipShape(Capsule())
-            }
-            if audio.preset == .dts && !audio.runtimeReady {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("首次准备运行环境").font(.headline)
-                    Text("导入 NGENUITY Legacy 2.39.0.0 安装器；应用会校验文件并从官方构建源下载 Wine。只需准备一次，无需保留项目文件夹。")
-                        .font(.callout).foregroundStyle(.secondary)
-                    HStack {
-                        Link("下载指定官方安装器", destination: URL(string: "https://files.hyperx.com/software-installers/Ngenuity_Installer/HyperX_NGENUITY_Installer_2.39.0.0.exe")!)
-                        Button(audio.setupBusy ? "正在准备…" : "导入官方安装器") { audio.setupRuntime() }
-                            .disabled(audio.setupBusy)
-                        if audio.setupBusy { ProgressView().controlSize(.small) }
-                    }
-                }
-            }
-            VStack(alignment: .leading, spacing: 15) {
-                HStack {
-                    Picker("耳机", selection: $audio.selected) {
-                        if audio.devices.isEmpty { Text("未发现 Cloud III USB 声卡").tag(AudioObjectID(0)) }
-                        ForEach(audio.devices) { device in Text(device.name).tag(device.id) }
-                    }.disabled(audio.active || audio.preparing)
-                    Button { audio.refresh() } label: { Image(systemName: "arrow.clockwise") }
-                        .disabled(audio.active || audio.preparing).help("重新检测耳机")
-                }
-                Picker("音效", selection: $audio.preset) {
-                    ForEach(EffectPreset.allCases) { preset in Text(preset.title).tag(preset) }
-                }
-                Text(audio.preset.detail).font(.caption).foregroundStyle(.secondary)
-                if audio.preset.toneControl {
-                    HStack {
-                        Text("效果强度").foregroundStyle(.secondary)
-                        Slider(value: $audio.amount, in: 0...1)
-                        Text("\(Int(audio.amount * 100))%").monospacedDigit().frame(width: 38)
-                    }
-                }
-                if audio.preset == .surround {
-                    HStack {
-                        Text("声源方向").foregroundStyle(.secondary)
-                        Slider(value: $audio.angle, in: -180...180)
-                        Text("\(Int(audio.angle))°").monospacedDigit().frame(width: 44)
-                    }
-                }
-                HStack(spacing: 9) {
-                    Circle().fill(audio.active ? Color.green : Color.secondary.opacity(0.4)).frame(width: 7, height: 7)
-                    Text(audio.status).font(.callout).fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    if audio.preparing { ProgressView().controlSize(.small) }
-                }
-                HStack {
-                    Text("输出音量").foregroundStyle(.secondary)
-                    Slider(value: $audio.gain, in: 0...1)
-                    Text("\(Int(audio.gain * 100))%").monospacedDigit().frame(width: 38, alignment: .trailing)
-                }
-                Button {
-                    if audio.active || audio.preparing { audio.stop() } else { audio.start() }
-                } label: {
-                    Label(audio.active ? "关闭音效，恢复原声" : (audio.preparing ? "取消" : "开启所选音效"),
-                          systemImage: audio.active ? "stop.fill" : "waveform")
-                        .frame(maxWidth: .infinity).padding(.vertical, 6)
-                }.buttonStyle(.borderedProminent).tint(.red).disabled(audio.devices.isEmpty || (!audio.active && audio.preset == .dts && !audio.runtimeReady) || (!audio.active && audio.setupBusy))
-                Text(audio.detail).font(.caption).foregroundStyle(.secondary)
-            }.padding(18).background(.quaternary.opacity(0.45)).clipShape(RoundedRectangle(cornerRadius: 14))
-            if !RuntimeSetup.isStandalone {
-            HStack {
-                Text("试听对比").font(.subheadline.weight(.medium))
-                Spacer()
-                Button("空间关闭") { audio.demo(false) }
-                Button("DTS 空间开启") { audio.demo(true) }
-                Button { audio.stopDemo() } label: { Image(systemName: "stop.fill") }.help("停止试听")
-            }
-            }
-            Text("开启时切换到所选耳机，关闭后恢复原输出。处理会增加播放延迟；暂不提供原生 7.1 输入及完整设备管理。音频仅在本机处理。")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(26).frame(width: 570)
-        .onDisappear { audio.stop(); audio.stopDemo() }
-        .onAppear {
-            if CommandLine.arguments.contains("--smoke-live") {
-                if let flag = CommandLine.arguments.firstIndex(of: "--preset"), flag + 1 < CommandLine.arguments.count,
-                   let raw = Int(CommandLine.arguments[flag + 1]), let preset = EffectPreset(rawValue: raw) { audio.preset = preset }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { audio.start() }
-                if CommandLine.arguments.contains("--smoke-switch") {
-                    for (index, preset) in EffectPreset.allCases.enumerated() where index > 0 {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + Double(index * 5)) { audio.preset = preset }
-                    }
-                    for (offset, preset) in [(7.0, EffectPreset.voice), (7.03, .bass), (7.06, .music)] {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + offset) { audio.preset = preset }
-                    }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 53) { audio.preset = .natural }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 60) { audio.stop() }
-                } else {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 35) { audio.stop() }
-                }
-            }
-        }
+#if !UI_PREVIEW
+@MainActor final class AudioLabAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let audio = AudioController()
+    private var window: NSWindow?
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 940, height: 700),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.title = "Cloud III Audio Lab"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isReleasedWhenClosed = false
+        window.contentMinSize = NSSize(width: 860, height: 650)
+        window.contentView = NSHostingView(rootView: ContentView(audio: audio))
+        window.setContentSize(NSSize(width: 940, height: 700))
+        if !window.setFrameUsingName("CloudIIIAudioLab.MainWindow") { window.center() }
+        window.setFrameAutosaveName("CloudIIIAudioLab.MainWindow")
+        window.delegate = self
+        self.window = window
+        showWindow()
     }
+    private func showWindow() {
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showWindow()
+        return false
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func windowWillClose(_ notification: Notification) { audio.stop(); audio.stopDemo() }
 }
 
 @main struct CloudIIIApp: App {
+    @NSApplicationDelegateAdaptor(AudioLabAppDelegate.self) private var delegate
     init() { signal(SIGPIPE, SIG_IGN) }
     var body: some Scene {
-        WindowGroup { ContentView() }
-            .windowResizability(.contentSize)
-            .commands { CommandGroup(replacing: .newItem) {} }
+        Settings { EmptyView() }
+            .commands {
+                CommandGroup(replacing: .newItem) {}
+                CommandGroup(replacing: .appSettings) {}
+            }
     }
 }
+#endif

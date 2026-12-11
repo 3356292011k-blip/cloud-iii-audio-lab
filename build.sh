@@ -12,7 +12,7 @@ mkdir -p "$app_dir/Contents/MacOS" "$module_cache"
 clang -O2 -std=c11 -mmacosx-version-min=14.4 -c Sources/AudioQueue.c -o "$build_dir/AudioQueue.o"
 clang++ -O2 -std=c++17 -mmacosx-version-min=14.4 -c Sources/NativeFX.cpp -o "$build_dir/NativeFX.o"
 swiftc -swift-version 5 -O -target arm64-apple-macos14.4 -module-cache-path "$module_cache" \
-  -import-objc-header Sources/AudioQueue.h Sources/PCMFramer.swift Sources/RuntimeSetup.swift Sources/EffectPreset.swift Sources/OutputProtection.swift Sources/AudioPipeline.swift Sources/CloudIIIApp.swift \
+  -import-objc-header Sources/AudioQueue.h Sources/PCMFramer.swift Sources/RuntimeSetup.swift Sources/EffectPreset.swift Sources/OutputProtection.swift Sources/AudioPipeline.swift Sources/CloudIIIApp.swift Sources/AudioLabView.swift \
   "$build_dir/AudioQueue.o" "$build_dir/NativeFX.o" -lc++ -framework SwiftUI -framework AVFoundation -framework CoreAudio -framework AudioToolbox \
   -o "$app_dir/Contents/MacOS/CloudIIIAudioLab"
 cat > "$app_dir/Contents/Info.plist" <<'PLIST'

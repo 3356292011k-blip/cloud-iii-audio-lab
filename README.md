@@ -22,6 +22,14 @@ Cloud III 的官方 NGENUITY 控制软件目前只支持 Windows。本项目围�
 
 下载包不包含 DTS DLL、授权文件或 Wine。需要 Apple Silicon、macOS 14.4+ 和 Cloud III USB 声卡；Rosetta 仅用于 DTS 模式。当前采用本机临时签名，**尚未经过 Apple 公证**，首次打开说明与运行条件见 [下载版说明](docs/DOWNLOAD.md)。
 
+## 界面预览
+
+音效在侧栏按“日常聆听 / 空间体验”分组，主面板提供音量、强度和方向控制；开关固定在底部，支持播放中直接切换。支持系统浅色/深色外观、减少动态效果和减少透明度设置。
+
+![新版 SwiftUI 组件预览](docs/images/ui-light.png)
+
+[查看深色外观](docs/images/ui-dark.png)
+
 ## 已实现
 
 - 检测 Cloud III USB 声卡并选择耳机输出。
