@@ -7,11 +7,17 @@ let researchRoot: URL = {
     if let configured = ProcessInfo.processInfo.environment["CLOUD_III_RESEARCH_ROOT"], !configured.isEmpty {
         return URL(fileURLWithPath: configured, isDirectory: true)
     }
+    let adjacent = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Research", isDirectory: true)
+    // Prefer the runtime beside the app after moving the complete project.
+    if FileManager.default.isExecutableFile(atPath: adjacent.appendingPathComponent("Tools/wine/Wine Devel.app/Contents/Resources/wine/bin/wine").path),
+       FileManager.default.fileExists(atPath: adjacent.appendingPathComponent("Tools/dts-stream.exe").path) {
+        return adjacent
+    }
     if let configured = Bundle.main.object(forInfoDictionaryKey: "CloudIIIResearchRoot") as? String {
         return URL(fileURLWithPath: configured, isDirectory: true)
     }
-    return Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("Research", isDirectory: true)
+    return adjacent
 }()
 
 struct AudioFailure: LocalizedError {

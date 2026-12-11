@@ -15,6 +15,22 @@ import os
 import tempfile
 
 ROOT = Path(__file__).resolve().parent
+# The vendor API accepts ANSI paths. Keep paths below an ASCII Wine drive,
+# with a relative link so moving the project (including into 中文 folders) works.
+drive = ROOT / "Tools/wine-prefix/dosdevices/r:"
+drive.parent.mkdir(parents=True, exist_ok=True)
+if drive.is_symlink():
+    if drive.resolve() != ROOT:
+        raise ValueError("Wine R: drive already points outside this project's Research directory")
+elif drive.exists():
+    raise ValueError("Wine R: drive is already occupied")
+else:
+    drive.symlink_to("../../..", target_is_directory=True)
+
+
+def windows_path(path):
+    return "R:" + chr(92) + str(path.relative_to(ROOT)).replace("/", chr(92))
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--mode", choices=["smoke", "controls", "render-off", "render-on", "stream"], default="smoke")
 parser.add_argument("--input-wave", type=Path)
@@ -50,7 +66,7 @@ struct.pack_into("<IIIII", data, 0, DATA_RVA + ilt, 0, 0, labels["kernel"], DATA
 dll = ROOT / "Extracted/DTS/AudioDTS/dtstech64.dll"
 if hashlib.sha256(dll.read_bytes()).hexdigest() != "fea3cf4011f73beeecfb98e6dbd87bcdd365d9f0e2f3a647f1e7149c143fb1b1":
     raise ValueError("DTS DLL version differs from the ABI investigated in this project")
-blob("dll_path", ("Z:" + str(dll)).replace("/", "\\").encode() + b"\0")
+blob("dll_path", windows_path(dll).encode() + b"\0")
 blob("create_name", b"DTSTechCreateProcess\0")
 blob("destroy_name", b"DTSTechDestroyProcess\0")
 blob("process_name", b"DTS Eagle\0")
@@ -95,7 +111,7 @@ if render:
     directory = ROOT / "Extracted/DTS/AudioDTS/HyperX03F0089D"
     settings = [
         ("Eagle-Product Name", "Eagle-DTS:X Ultra"),
-        ("Eagle-DSEC File", ("Z:" + str(directory / "dts-postprocessing_03F0089D.lic")).replace("/", "\\")),
+        ("Eagle-DSEC File", windows_path(directory / "dts-postprocessing_03F0089D.lic")),
         ("Eagle-Apo Mode Speaker string", "SFX:APO4-Game1:APO4-Headphone"),
         ("Eagle-Output Device", 1),
         ("Eagle-Bypass Enable", 0),
@@ -130,7 +146,7 @@ if render:
                          0x140000000 + labels[buffer], channel, 0,
                          0 if next_node is None else 0x140000000 + labels[next_node])
     output_path = ROOT / "Evidence" / ((options.label or mode) + ".f32-planar")
-    blob("output_path", ("Z:" + str(output_path)).replace("/", "\\").encode() + b"\0")
+    blob("output_path", windows_path(output_path).encode() + b"\0")
 
 code = bytearray()
 fixups = []

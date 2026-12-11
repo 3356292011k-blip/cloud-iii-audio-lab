@@ -4,9 +4,12 @@ cd "${0:A:h}"
 python3 Research/build_dts_probe.py --mode stream
 build_dir=${CLOUD_III_BUILD_DIR:-NativeBuild}
 app_dir="$build_dir/CloudIIIAudioLab.app"
-mkdir -p "$app_dir/Contents/MacOS"
+# Swift module caches contain absolute paths and cannot be reused after a move.
+cache_key=$(printf '%s' "$PWD" | shasum -a 256)
+module_cache="Research/Tools/swift-cache/${cache_key%% *}"
+mkdir -p "$app_dir/Contents/MacOS" "$module_cache"
 clang -O2 -std=c11 -mmacosx-version-min=14.4 -c Sources/AudioQueue.c -o "$build_dir/AudioQueue.o"
-swiftc -swift-version 5 -O -target arm64-apple-macos14.4 -module-cache-path Research/Tools/swift-cache \
+swiftc -swift-version 5 -O -target arm64-apple-macos14.4 -module-cache-path "$module_cache" \
   -import-objc-header Sources/AudioQueue.h Sources/PCMFramer.swift Sources/AudioPipeline.swift Sources/CloudIIIApp.swift \
   "$build_dir/AudioQueue.o" -framework SwiftUI -framework AVFoundation -framework CoreAudio -framework AudioToolbox \
   -o "$app_dir/Contents/MacOS/CloudIIIAudioLab"

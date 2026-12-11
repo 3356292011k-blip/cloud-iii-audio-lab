@@ -68,7 +68,7 @@ zsh build.sh
 open NativeBuild/CloudIIIAudioLab.app
 ```
 
-构建时会自动记录当前项目目录，无须编辑个人绝对路径。可用 `CLOUD_III_BUILD_DIR` 指定独立构建目录。移动项目后应重新构建应用。
+应用优先查找自身所在项目的 `Research` 目录，构建时记录的路径仅作备用。可用 `CLOUD_III_BUILD_DIR` 指定独立构建目录。使用当前版本构建后，保持 `NativeBuild` 与完整 `Research` 目录的相对位置即可移动整个项目；单独复制 `.app` 仍不会包含运行依赖。DTS 宿主通过项目内的相对 Wine 盘符访问运行文件，支持中文项目路径。
 
 使用时连接耳机、允许 USB 配件连接，在应用内点击「开启 DTS 系统音效」，并允许 macOS 请求的系统音频权限。点击关闭会恢复原声。
 
