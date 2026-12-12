@@ -66,6 +66,17 @@ struct HeadphoneDevice: Identifiable, Hashable {
     let id: AudioObjectID
     let name: String
     let uid: String
+    let isAnalog: Bool
+
+    var title: String { isAnalog ? "外接耳机（3.5 mm）" : name }
+}
+
+private func audioUInt32(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector,
+                         scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> UInt32? {
+    var address = propertyAddress(selector, scope)
+    var value: UInt32 = 0
+    var size = UInt32(MemoryLayout<UInt32>.size)
+    return AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr ? value : nil
 }
 
 func headphoneDevices() -> [HeadphoneDevice] {
@@ -76,9 +87,21 @@ func headphoneDevices() -> [HeadphoneDevice] {
     var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
     guard ids.withUnsafeMutableBytes({ AudioObjectGetPropertyData(system, &address, 0, nil, &size, $0.baseAddress!) }) == noErr else { return [] }
     return ids.compactMap { id in
-        guard let name = audioString(id, kAudioObjectPropertyName), name.localizedCaseInsensitiveContains("HyperX Cloud III"),
+        guard let name = audioString(id, kAudioObjectPropertyName),
               let uid = audioString(id, kAudioDevicePropertyDeviceUID) else { return nil }
-        return HeadphoneDevice(id: id, name: name, uid: uid)
+        if name.localizedCaseInsensitiveContains("HyperX Cloud III") {
+            return HeadphoneDevice(id: id, name: name, uid: uid, isAnalog: false)
+        }
+        guard audioUInt32(id, kAudioDevicePropertyTransportType) == kAudioDeviceTransportTypeBuiltIn else { return nil }
+        let scope = kAudioDevicePropertyScopeOutput
+        let jack = audioUInt32(id, kAudioDevicePropertyJackIsConnected, scope: scope)
+        let source = audioUInt32(id, kAudioDevicePropertyDataSource, scope: scope)
+        // Some Macs expose a distinct headphone device; others share one device
+        // between speakers and the headphone jack and expose an active source.
+        let dedicatedJack = uid == "BuiltInHeadphoneOutputDevice" || name == "External Headphones"
+        let headphoneSource = source == 0x6864706E || source == 0x68647068 // 'hdpn' or 'hdph'
+        guard jack != 0, dedicatedJack || headphoneSource || jack == 1 else { return nil }
+        return HeadphoneDevice(id: id, name: name, uid: uid, isAnalog: true)
     }
 }
 
@@ -90,6 +113,7 @@ private let captureCallback: AudioDeviceIOProc = { _, _, input, _, _, _, context
 final class AudioPipeline {
     let input: OpaquePointer
     let output: OpaquePointer
+    private var convertedInput: OpaquePointer?
     let preset: EffectPreset
     private var fx: OpaquePointer?
     private var protection: OutputProtection?
@@ -152,6 +176,7 @@ final class AudioPipeline {
     deinit {
         stop()
         HSDestroyQueue(input); HSDestroyQueue(output)
+        if let convertedInput { HSDestroyQueue(convertedInput) }
         if let fx { HSFXDestroy(fx) }
     }
 
@@ -159,8 +184,8 @@ final class AudioPipeline {
         if preset != .dts {
             guard let processor = HSFXCreate(Int32(preset.rawValue)) else { throw AudioFailure(message: "无法准备音效") }
             fx = processor
-            startNativeThread()
             try startCapture()
+            startNativeThread()
             ready = true
             onReady?()
             return
@@ -193,7 +218,6 @@ final class AudioPipeline {
             DispatchQueue.main.async { self.onFailure?("音效处理已退出（\(process.terminationStatus)），已恢复原声") }
         }
         try worker.run()
-        startPipeThreads()
         DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
             guard let self, !self.ready, !self.stopped else { return }
             self.onFailure?("音效准备超时，请关闭后重试")
@@ -215,7 +239,7 @@ final class AudioPipeline {
         } else if becameReady {
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.stopped else { return }
-                do { try self.startCapture(); self.onReady?() }
+                do { try self.startCapture(); self.startPipeThreads(); self.onReady?() }
                 catch { self.onFailure?(error.localizedDescription) }
             }
         }
@@ -226,7 +250,7 @@ final class AudioPipeline {
             var left = [Float](repeating: 0, count: 1024), right = [Float](repeating: 0, count: 1024)
             while HSIsRunning(input) {
                 let available = left.withUnsafeMutableBufferPointer { l in
-                    right.withUnsafeMutableBufferPointer { r in HSPopPlanar(input, l.baseAddress!, r.baseAddress!, 1024) }
+                    right.withUnsafeMutableBufferPointer { r in HSPopPlanar(convertedInput ?? input, l.baseAddress!, r.baseAddress!, 1024) }
                 }
                 if !available { usleep(500); continue }
                 left.withUnsafeMutableBufferPointer { l in
@@ -246,7 +270,7 @@ final class AudioPipeline {
             var r = l
             while HSIsRunning(input) {
                 let available = l.withUnsafeMutableBufferPointer { left in
-                    r.withUnsafeMutableBufferPointer { right in HSPopPlanar(input, left.baseAddress!, right.baseAddress!, 1024) }
+                    r.withUnsafeMutableBufferPointer { right in HSPopPlanar(convertedInput ?? input, left.baseAddress!, right.baseAddress!, 1024) }
                 }
                 if !available { usleep(1000); continue }
                 if let reference {
@@ -351,10 +375,11 @@ final class AudioPipeline {
         address = propertyAddress(kAudioTapPropertyFormat)
         size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
         try checkAudio(AudioObjectGetPropertyData(tap, &address, 0, nil, &size, &format), "读取系统音频格式")
-        guard format.mSampleRate == 48000, format.mFormatID == kAudioFormatLinearPCM,
+        guard format.mSampleRate.isFinite, (8_000...192_000).contains(format.mSampleRate),
+              format.mFormatID == kAudioFormatLinearPCM,
               format.mBitsPerChannel == 32, format.mFormatFlags & kAudioFormatFlagIsFloat != 0,
               format.mChannelsPerFrame == 2 else {
-            throw AudioFailure(message: "此实验版需要耳机输出为 48 kHz 双声道，请在音频 MIDI 设置中确认")
+            throw AudioFailure(message: "无法读取此输出格式，请在“音频 MIDI 设置”中选择双声道")
         }
         let settings: [String: Any] = [
             kAudioAggregateDeviceNameKey: "Cloud III DTS Capture",
@@ -366,8 +391,27 @@ final class AudioPipeline {
         ]
         try checkAudio(AudioHardwareCreateAggregateDevice(settings as CFDictionary, &aggregate), "建立音频通道")
         try checkAudio(AudioDeviceCreateIOProcID(aggregate, captureCallback, UnsafeMutableRawPointer(input), &ioProc), "建立音频读取")
+        let resampler = format.mSampleRate == 48000 ? nil : try CaptureResampler(sampleRate: format.mSampleRate)
+        if resampler != nil {
+            guard let queue = HSCreateQueue() else { throw AudioFailure(message: "无法分配采样率转换缓冲区") }
+            convertedInput = queue
+        }
         startedCapture = true
         try checkAudio(AudioDeviceStart(aggregate, ioProc), "开始系统音频处理")
+        if let resampler, let convertedInput {
+            DispatchQueue.global(qos: .userInteractive).async { [self] in
+                do {
+                    while HSIsRunning(input) {
+                        if try !resampler.convertAvailable(from: input, to: convertedInput) { usleep(500) }
+                    }
+                } catch {
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, !self.stopped else { return }
+                        self.onFailure?("采样率转换失败，已恢复原声")
+                    }
+                }
+            }
+        }
         notification = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
                                                                object: engine, queue: .main) { [weak self] _ in
             guard let self, self.startedCapture, !self.stopped else { return }

@@ -22,7 +22,7 @@ Cloud III 的官方 NGENUITY 控制软件目前只支持 Windows。本项目围�
 
 原生音效下载即可使用，无需 DTS、Wine 或 Rosetta。只有选择“官方 DTS 空间”时，才需要在应用内导入自行取得的 NGENUITY Legacy **2.39.0.0** 安装器，并下载约 226 MB 的 Wine。可选运行文件保存在 Application Support 中，之后无需保留安装器。
 
-下载包不包含 DTS DLL、授权文件或 Wine。需要 Apple Silicon、macOS 14.4+ 和 Cloud III USB 声卡；Rosetta 仅用于 DTS 模式。当前采用本机临时签名，**尚未经过 Apple 公证**，首次打开说明与运行条件见 [下载版说明](docs/DOWNLOAD.md)。
+下载包不包含 DTS DLL、授权文件或 Wine。需要 Apple Silicon、macOS 14.4+，使用 Mac 的 3.5 mm 耳机口或 Cloud III USB 声卡；Rosetta 仅用于 DTS 模式。当前采用本机临时签名，**尚未经过 Apple 公证**，首次打开说明与运行条件见 [下载版说明](docs/DOWNLOAD.md)。
 
 ## 界面预览
 
@@ -34,7 +34,7 @@ Cloud III 的官方 NGENUITY 控制软件目前只支持 Windows。本项目围�
 
 ## 已实现
 
-- 检测 Cloud III USB 声卡并选择耳机输出。
+- 识别 Mac 的 3.5 mm 耳机口和 Cloud III USB 声卡，并选择耳机输出。
 - 十种模式：自然原声、温暖音乐、低音增强、超重低音、人声清晰、影院声场、宽立体声、环绕定位、360° 旋转声源、官方 DTS 空间。
 - 播放中直接选择新模式，后台准备后交叉淡化；切换失败保留当前音效，无需手动关开。
 - 原生音色强度、输出音量和虚拟声源方向可调。
@@ -58,13 +58,13 @@ flowchart LR
     N --> E[无锁输出队列]
     W --> E
     E --> F[AVAudioEngine]
-    F --> G[Cloud III USB 声卡]
+    F --> G[耳机输出]
 ```
 
 ## 运行条件与边界
 
 - Apple Silicon Mac，macOS 14.4 或以上。
-- Cloud III 有线版及随附 USB-C 声卡；当前验证型号为 `03F0:089D`。
+- Cloud III 有线版可直插 Mac 的 3.5 mm 耳机口，也可使用随附 USB 声卡（`03F0:089D`）。Mac 的模拟接口会显示为“外接耳机”。
 - 当前处理格式为 **48 kHz、双声道**；暂不接收游戏原生 7.1 离散输入。
 - 需要 macOS 系统音频录制权限；只有 DTS 模式需要 Rosetta。
 - 处理和兼容层会增加播放延迟，尚未完成端到端延迟测量。
@@ -95,7 +95,7 @@ open NativeBuild/CloudIIIAudioLab.app
 
 应用优先查找自身所在项目的 `Research` 目录，构建时记录的路径仅作备用。可用 `CLOUD_III_BUILD_DIR` 指定独立构建目录。使用当前版本构建后，保持 `NativeBuild` 与完整 `Research` 目录的相对位置即可移动整个项目；单独复制 `.app` 仍不会包含运行依赖。DTS 宿主通过项目内的相对 Wine 盘符访问运行文件，支持中文项目路径。
 
-使用时连接耳机、允许 USB 配件连接，在应用内选择音效并开启，允许 macOS 请求的系统音频权限；播放中可以直接切换预设。点击关闭会恢复原声。
+使用时连接耳机；如使用 USB 声卡，允许 USB 配件连接，在应用内选择音效并开启，允许 macOS 请求的系统音频权限；播放中可以直接切换预设。点击关闭会恢复原声。
 
 ## 测试
 

@@ -45,6 +45,7 @@ private struct Surface<Content: View>: View {
 
     init(audio: AudioController? = nil) { _audio = StateObject(wrappedValue: audio ?? AudioController()) }
     private var connected: Bool { !audio.devices.isEmpty }
+    private var selectedDevice: HeadphoneDevice? { audio.devices.first { $0.id == audio.selected } }
     private var canToggle: Bool {
         connected && (audio.active || !(audio.setupBusy || (audio.preset == .dts && !audio.runtimeReady)))
     }
@@ -68,6 +69,7 @@ private struct Surface<Content: View>: View {
         .frame(minWidth: 860, idealWidth: 940, minHeight: 650, idealHeight: 700)
         .background(Color(nsColor: .windowBackgroundColor))
         .ignoresSafeArea(.container, edges: .top)
+        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in audio.refresh() }
         .onDisappear { audio.stop(); audio.stopDemo() }
         .onAppear {
             if CommandLine.arguments.contains("--smoke-live") {
@@ -122,8 +124,8 @@ private struct Surface<Content: View>: View {
                     Image(systemName: connected ? "headphones" : "cable.connector").font(.system(size: 16))
                         .foregroundStyle(connected ? Color.primary : Color.secondary)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(connected ? "Cloud III 已连接" : "等待连接耳机").font(.system(size: 12, weight: .medium))
-                        Text(connected ? "USB 声卡" : "请使用随附 USB 声卡").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(connected ? "耳机已连接" : "等待连接耳机").font(.system(size: 12, weight: .medium))
+                        Text(selectedDevice.map { $0.isAnalog ? "Mac 3.5 mm 耳机口" : "Cloud III USB 声卡" } ?? "使用 3.5 mm 或 USB 连接").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
                     Button { audio.refresh() } label: { Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .medium)) }
@@ -132,7 +134,7 @@ private struct Surface<Content: View>: View {
                 }
                 if audio.devices.count > 1 {
                     Picker("输出设备", selection: $audio.selected) {
-                        ForEach(audio.devices) { device in Text(device.name).tag(device.id) }
+                        ForEach(audio.devices) { device in Text(device.title).tag(device.id) }
                     }.labelsHidden().disabled(audio.active || audio.preparing)
                 }
                 Button { showingHelp.toggle() } label: {
@@ -283,7 +285,7 @@ private struct Surface<Content: View>: View {
     private var powerBar: some View {
         HStack(spacing: 18) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(connected ? audio.status : "连接耳机的 USB 声卡以开始")
+                Text(connected ? audio.status : "将耳机插入 3.5 mm 接口或连接 USB 声卡")
                     .font(.system(size: 12, weight: .medium)).lineLimit(2).help(audio.status)
                 Text(audio.active ? audio.detail : "48 kHz · 双声道 · 本机处理")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -303,7 +305,7 @@ private struct Surface<Content: View>: View {
         VStack(alignment: .leading, spacing: 15) {
             Text("Cloud III Audio Lab").font(.headline)
             Text("播放中可直接选择音效。系统会先准备新模式，再平滑切换；音量匹配和峰值保护会继续工作。")
-            Text("需要 Cloud III USB 声卡与 48 kHz 双声道输出。空间体验为耳机虚拟声源，无头部追踪，不是游戏原生 7.1。")
+            Text("支持 Mac 的 3.5 mm 耳机接口和 Cloud III USB 声卡。空间体验为耳机虚拟声源，无头部追踪，不是游戏原生 7.1。")
             Label("音频仅在本机处理，不保存或上传。", systemImage: "lock.shield")
             if !RuntimeSetup.isStandalone {
                 HStack {

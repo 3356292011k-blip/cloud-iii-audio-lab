@@ -47,18 +47,25 @@ import AVFoundation
     private var player: AVAudioPlayer?
 
     init() {
-        selected = devices.first?.id ?? 0
+        selected = preferredOutput
         writeState("idle")
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
                                                 object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.stop() } }
     }
+    private var preferredOutput: AudioObjectID {
+        let current = defaultOutput()
+        return devices.first(where: { $0.id == current })?.id ?? devices.first?.id ?? 0
+    }
     func refresh() {
         guard !active, !preparing else { return }
-        devices = headphoneDevices()
-        if !devices.contains(where: { $0.id == selected }) { selected = devices.first?.id ?? 0 }
+        let available = headphoneDevices()
+        if devices != available { devices = available }
+        if !devices.contains(where: { $0.id == selected }) { selected = preferredOutput }
     }
     func start() {
-        guard !active, !preparing, let device = devices.first(where: { $0.id == selected }) else { return }
+        guard !active, !preparing else { return }
+        refresh()
+        guard let device = devices.first(where: { $0.id == selected }) else { return }
         preparing = true; status = "正在准备" + preset.title + "…"
         writeState("preparing")
         do {

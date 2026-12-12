@@ -1,10 +1,10 @@
 # 独立应用测试版
 
-从本仓库 Releases 下载 `CloudIIIAudioLab-0.2.0-beta.4-arm64.zip`，并核对 `SHA256SUMS.txt`。解压后将应用拖到“应用程序”。无需源码、Python、Xcode，也不需要保留项目文件夹。
+从 [beta.5 下载页](https://github.com/3356292011k-blip/cloud-iii-audio-lab/releases/tag/v0.2.0-beta.5) 下载 `CloudIIIAudioLab-0.2.0-beta.5-arm64.zip`，并核对 `SHA256SUMS.txt`。解压后将应用拖到“应用程序”。无需源码、Python、Xcode，也不需要保留项目文件夹。
 
 ## 原生音效直接可用
 
-Apple Silicon Mac、macOS 14.4+，连接 Cloud III 随附 USB-C 声卡，将输出设为 48 kHz 双声道。首次开启时允许 macOS 请求的系统音频权限。
+Apple Silicon Mac、macOS 14.4+。beta.5 支持耳机直插 Mac 的 3.5 mm 接口，侧栏显示“Mac 3.5 mm 耳机口”。也可使用 Cloud III USB 声卡。应用会把 44.1 kHz 等双声道输入转换为音效引擎使用的 48 kHz。首次开启时允许 macOS 请求的系统音频权限。
 
 | 模式 | 实际处理 |
 | --- | --- |
