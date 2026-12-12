@@ -29,6 +29,13 @@ import AVFoundation
         }
     }
     @Published var devices = headphoneDevices()
+    @Published var showOtherOutputs = false {
+        didSet { refresh() }
+    }
+    var availableOutputs: [HeadphoneDevice] {
+        showOtherOutputs ? devices : devices.filter(\.isPrimary)
+    }
+    var selectedDevice: HeadphoneDevice? { availableOutputs.first { $0.id == selected } }
     @Published var selected: AudioObjectID = 0
     @Published var preparing = false
     @Published var active = false
@@ -54,18 +61,21 @@ import AVFoundation
     }
     private var preferredOutput: AudioObjectID {
         let current = defaultOutput()
-        return devices.first(where: { $0.id == current })?.id ?? devices.first?.id ?? 0
+        let primary = availableOutputs.filter(\.isPrimary)
+        return primary.first(where: { $0.id == current })?.id
+            ?? primary.first(where: { $0.connection == .cloudIII })?.id
+            ?? primary.first?.id ?? 0
     }
     func refresh() {
         guard !active, !preparing else { return }
         let available = headphoneDevices()
         if devices != available { devices = available }
-        if !devices.contains(where: { $0.id == selected }) { selected = preferredOutput }
+        if selectedDevice == nil { selected = preferredOutput }
     }
     func start() {
         guard !active, !preparing else { return }
         refresh()
-        guard let device = devices.first(where: { $0.id == selected }) else { return }
+        guard let device = selectedDevice else { return }
         preparing = true; status = "正在准备" + preset.title + "…"
         writeState("preparing")
         do {
@@ -121,6 +131,10 @@ import AVFoundation
         current.setGain(gain)
         preparing = false
         guard preset != current.preset else { status = current.preset.title + "已开启"; return }
+        if preset == .dts && !current.device.isPrimary {
+            cancelSwitch("当前设备可使用原生音效，DTS 空间需使用飓风三。")
+            return
+        }
         if preset == .dts && !runtimeReady {
             status = "请先准备 DTS 运行环境；当前音效继续播放"
             return

@@ -42,12 +42,14 @@ private struct Surface<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var showingHelp = false
+    @State private var showingOutputs = false
 
     init(audio: AudioController? = nil) { _audio = StateObject(wrappedValue: audio ?? AudioController()) }
-    private var connected: Bool { !audio.devices.isEmpty }
-    private var selectedDevice: HeadphoneDevice? { audio.devices.first { $0.id == audio.selected } }
+    private var connected: Bool { audio.selectedDevice != nil }
+    private var selectedDevice: HeadphoneDevice? { audio.selectedDevice }
     private var canToggle: Bool {
-        connected && (audio.active || !(audio.setupBusy || (audio.preset == .dts && !audio.runtimeReady)))
+        audio.active || audio.preparing || (connected && !audio.setupBusy &&
+            (audio.preset != .dts || (audio.runtimeReady && selectedDevice?.isPrimary == true)))
     }
     private var selection: Binding<EffectPreset?> {
         Binding(get: { audio.preset }, set: { if let value = $0 { audio.preset = value } })
@@ -124,19 +126,24 @@ private struct Surface<Content: View>: View {
                     Image(systemName: connected ? "headphones" : "cable.connector").font(.system(size: 16))
                         .foregroundStyle(connected ? Color.primary : Color.secondary)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(connected ? "耳机已连接" : "等待连接耳机").font(.system(size: 12, weight: .medium))
-                        Text(selectedDevice.map { $0.isAnalog ? "Mac 3.5 mm 耳机口" : "Cloud III USB 声卡" } ?? "使用 3.5 mm 或 USB 连接").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(selectedDevice?.title ?? "等待连接耳机").lineLimit(1).font(.system(size: 12, weight: .medium))
+                        Text(selectedDevice?.connectionLabel ?? "飓风三 · 3.5 mm 或 USB").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
                     Button { audio.refresh() } label: { Image(systemName: "arrow.clockwise").font(.system(size: 11, weight: .medium)) }
                         .buttonStyle(.borderless).disabled(audio.active || audio.preparing)
                         .help("重新检测耳机").accessibilityLabel("重新检测耳机")
                 }
-                if audio.devices.count > 1 {
-                    Picker("输出设备", selection: $audio.selected) {
-                        ForEach(audio.devices) { device in Text(device.title).tag(device.id) }
-                    }.labelsHidden().disabled(audio.active || audio.preparing)
+                Button {
+                    audio.refresh()
+                    showingOutputs.toggle()
+                } label: {
+                    Label("输出设备", systemImage: "slider.horizontal.3")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
                 }
+                .buttonStyle(.plain)
+                .popover(isPresented: $showingOutputs, arrowEdge: .trailing) { outputOptions }
                 Button { showingHelp.toggle() } label: {
                     Label("使用说明", systemImage: "info.circle").font(.system(size: 12)).foregroundStyle(.secondary)
                 }.buttonStyle(.plain)
@@ -148,6 +155,42 @@ private struct Surface<Content: View>: View {
             else { Rectangle().fill(.regularMaterial) }
         }
     }
+    private var outputOptions: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("输出设备").font(.headline)
+            Toggle("显示其他耳机", isOn: $audio.showOtherOutputs)
+                .disabled(audio.active || audio.preparing)
+
+            Picker("选择输出", selection: $audio.selected) {
+                if !connected { Text("请选择设备").tag(AudioObjectID(0)) }
+                let primary = audio.availableOutputs.filter(\.isPrimary)
+                let other = audio.availableOutputs.filter { !$0.isPrimary }
+                if !primary.isEmpty {
+                    Section("飓风三与 3.5 mm 接口") {
+                        ForEach(primary) { device in Text(device.title).tag(device.id) }
+                    }
+                }
+                if !other.isEmpty {
+                    Section("其他 USB / 蓝牙音频") {
+                        ForEach(other) { device in Text(device.title).tag(device.id) }
+                    }
+                }
+            }
+            .disabled(audio.active || audio.preparing || audio.availableOutputs.isEmpty)
+
+            if audio.active || audio.preparing {
+                Text("关闭音效后可切换输出设备。")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if audio.showOtherOutputs && !audio.availableOutputs.contains(where: { !$0.isPrimary }) {
+                Text("未检测到其他设备。请先连接 USB 耳机，或在系统设置中连接蓝牙耳机。")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(18)
+        .frame(width: 300)
+    }
+
     private func effectSection(_ title: String, presets: [EffectPreset]) -> some View {
         Section {
             ForEach(presets) { preset in
@@ -249,6 +292,11 @@ private struct Surface<Content: View>: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+        } else if audio.preset == .dts && selectedDevice?.isPrimary == false {
+            Surface {
+                Label("使用飓风三体验 DTS 空间。当前设备可选用原生音效。", systemImage: "headphones")
+                    .font(.system(size: 13))
+            }
         } else if audio.preset == .dts {
             Surface {
                 VStack(alignment: .leading, spacing: 12) {
@@ -285,7 +333,7 @@ private struct Surface<Content: View>: View {
     private var powerBar: some View {
         HStack(spacing: 18) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(connected ? audio.status : "将耳机插入 3.5 mm 接口或连接 USB 声卡")
+                Text(connected ? audio.status : "连接飓风三，或在“输出设备”中选择其他耳机")
                     .font(.system(size: 12, weight: .medium)).lineLimit(2).help(audio.status)
                 Text(audio.active ? audio.detail : "48 kHz · 双声道 · 本机处理")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -305,7 +353,7 @@ private struct Surface<Content: View>: View {
         VStack(alignment: .leading, spacing: 15) {
             Text("Cloud III Audio Lab").font(.headline)
             Text("播放中可直接选择音效。系统会先准备新模式，再平滑切换；音量匹配和峰值保护会继续工作。")
-            Text("支持 Mac 的 3.5 mm 耳机接口和 Cloud III USB 声卡。空间体验为耳机虚拟声源，无头部追踪，不是游戏原生 7.1。")
+            Text("飓风三支持 Mac 的 3.5 mm 接口与随附 USB 声卡。在“输出设备”中开启“显示其他耳机”后，可手动选择 USB 或蓝牙立体声输出使用原生音效。")
             Label("音频仅在本机处理，不保存或上传。", systemImage: "lock.shield")
             if !RuntimeSetup.isStandalone {
                 HStack {

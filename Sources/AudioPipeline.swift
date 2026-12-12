@@ -66,9 +66,21 @@ struct HeadphoneDevice: Identifiable, Hashable {
     let id: AudioObjectID
     let name: String
     let uid: String
-    let isAnalog: Bool
+    enum Connection: Hashable {
+        case cloudIII, analog, usb, bluetooth
+    }
+    let connection: Connection
 
-    var title: String { isAnalog ? "外接耳机（3.5 mm）" : name }
+    var isPrimary: Bool { connection == .cloudIII || connection == .analog }
+    var title: String { connection == .analog ? "外接耳机（3.5 mm）" : name }
+    var connectionLabel: String {
+        switch connection {
+        case .cloudIII: return "Cloud III USB 声卡"
+        case .analog: return "Mac 3.5 mm 耳机口"
+        case .usb: return "USB 音频"
+        case .bluetooth: return "蓝牙音频"
+        }
+    }
 }
 
 private func audioUInt32(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector,
@@ -79,6 +91,18 @@ private func audioUInt32(_ id: AudioObjectID, _ selector: AudioObjectPropertySel
     return AudioObjectGetPropertyData(id, &address, 0, nil, &size, &value) == noErr ? value : nil
 }
 
+private func hasStereoOutput(_ id: AudioObjectID) -> Bool {
+    var address = propertyAddress(kAudioDevicePropertyStreamConfiguration, kAudioDevicePropertyScopeOutput)
+    var size: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(id, &address, 0, nil, &size) == noErr,
+          size >= MemoryLayout<AudioBufferList>.size else { return false }
+    let buffer = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: MemoryLayout<AudioBufferList>.alignment)
+    defer { buffer.deallocate() }
+    guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, buffer) == noErr else { return false }
+    let outputs = UnsafeMutableAudioBufferListPointer(buffer.assumingMemoryBound(to: AudioBufferList.self))
+    return outputs.reduce(0) { $0 + Int($1.mNumberChannels) } >= 2
+}
+
 func headphoneDevices() -> [HeadphoneDevice] {
     var address = propertyAddress(kAudioHardwarePropertyDevices)
     var size: UInt32 = 0
@@ -86,13 +110,20 @@ func headphoneDevices() -> [HeadphoneDevice] {
     guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
     var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
     guard ids.withUnsafeMutableBytes({ AudioObjectGetPropertyData(system, &address, 0, nil, &size, $0.baseAddress!) }) == noErr else { return [] }
-    return ids.compactMap { id in
+    let devices: [HeadphoneDevice] = ids.compactMap { id in
         guard let name = audioString(id, kAudioObjectPropertyName),
-              let uid = audioString(id, kAudioDevicePropertyDeviceUID) else { return nil }
-        if name.localizedCaseInsensitiveContains("HyperX Cloud III") {
-            return HeadphoneDevice(id: id, name: name, uid: uid, isAnalog: false)
+              let uid = audioString(id, kAudioDevicePropertyDeviceUID),
+              let transport = audioUInt32(id, kAudioDevicePropertyTransportType),
+              audioUInt32(id, kAudioDevicePropertyDeviceIsAlive) != 0,
+              hasStereoOutput(id) else { return nil }
+        if transport == kAudioDeviceTransportTypeUSB {
+            let connection: HeadphoneDevice.Connection = name.localizedCaseInsensitiveContains("HyperX Cloud III") ? .cloudIII : .usb
+            return HeadphoneDevice(id: id, name: name, uid: uid, connection: connection)
         }
-        guard audioUInt32(id, kAudioDevicePropertyTransportType) == kAudioDeviceTransportTypeBuiltIn else { return nil }
+        if transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE {
+            return HeadphoneDevice(id: id, name: name, uid: uid, connection: .bluetooth)
+        }
+        guard transport == kAudioDeviceTransportTypeBuiltIn else { return nil }
         let scope = kAudioDevicePropertyScopeOutput
         let jack = audioUInt32(id, kAudioDevicePropertyJackIsConnected, scope: scope)
         let source = audioUInt32(id, kAudioDevicePropertyDataSource, scope: scope)
@@ -101,8 +132,9 @@ func headphoneDevices() -> [HeadphoneDevice] {
         let dedicatedJack = uid == "BuiltInHeadphoneOutputDevice" || name == "External Headphones"
         let headphoneSource = source == 0x6864706E || source == 0x68647068 // 'hdpn' or 'hdph'
         guard jack != 0, dedicatedJack || headphoneSource || jack == 1 else { return nil }
-        return HeadphoneDevice(id: id, name: name, uid: uid, isAnalog: true)
+        return HeadphoneDevice(id: id, name: name, uid: uid, connection: .analog)
     }
+    return devices.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
 }
 
 private let captureCallback: AudioDeviceIOProc = { _, _, input, _, _, _, context in
@@ -181,6 +213,9 @@ final class AudioPipeline {
     }
 
     func prepare() throws {
+        guard preset != .dts || device.isPrimary else {
+            throw AudioFailure(message: "DTS 空间仅用于飓风三。其他设备可以使用原生音效。")
+        }
         if preset != .dts {
             guard let processor = HSFXCreate(Int32(preset.rawValue)) else { throw AudioFailure(message: "无法准备音效") }
             fx = processor

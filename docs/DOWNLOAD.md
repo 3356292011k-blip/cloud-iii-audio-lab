@@ -1,6 +1,6 @@
 # 独立应用测试版
 
-从 [beta.5 下载页](https://github.com/3356292011k-blip/cloud-iii-audio-lab/releases/tag/v0.2.0-beta.5) 下载 `CloudIIIAudioLab-0.2.0-beta.5-arm64.zip`，并核对 `SHA256SUMS.txt`。解压后将应用拖到“应用程序”。无需源码、Python、Xcode，也不需要保留项目文件夹。
+从 [beta.6 下载页](https://github.com/3356292011k-blip/cloud-iii-audio-lab/releases/tag/v0.2.0-beta.6) 下载 `CloudIIIAudioLab-0.2.0-beta.6-arm64.zip`，并核对 `SHA256SUMS.txt`。解压后将应用拖到“应用程序”。无需源码、Python、Xcode，也不需要保留项目文件夹。
 
 ## 原生音效直接可用
 
@@ -22,6 +22,10 @@ Apple Silicon Mac、macOS 14.4+。beta.5 支持耳机直插 Mac 的 3.5 mm 接�
 beta.3 使用新版侧栏界面：左侧按“日常聆听”和“空间体验”选择音效，右侧调整输出音量和当前模式的参数。开启/关闭按钮固定在底部，快捷键为 ⌘↩；使用说明位于侧栏底部。虚拟音箱可直接拖动方向圆环，也支持滑块与辅助功能调节。
 
 默认使用自然原声。开启后直接选择其他模式即可切换，新模式会在后台准备并交叉淡化，失败时保留当前播放。原生均衡/扩展模式可调效果强度；虚拟音箱可调方向。两种 HRTF 模式将左右输入合为单声源，不提供头部追踪，不会把原双声道音乐变成游戏原生 7.1 定位。
+
+## 选择其他耳机
+
+Cloud III USB 声卡和 Mac 的 3.5 mm 耳机口仍是默认设备。要使用其他耳机，先连接 USB 或在 macOS 中连接蓝牙耳机，再点侧栏底部的“输出设备”，打开“显示其他耳机”，选取兼容的立体声输出。更换输出设备前先关闭音效。其他 USB 和蓝牙设备可使用原生音效，DTS 空间仍保留给 Cloud III 的使用路径。
 
 ## 音量与峰值保护
 
