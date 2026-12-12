@@ -7,6 +7,7 @@ typedef struct HSFX HSFX;
 HSFX *HSFXCreate(int preset);
 void HSFXDestroy(HSFX *fx);
 void HSFXSetAmount(HSFX *fx, float amount);
+float HSFXBassEnergy(HSFX *fx);
 void HSFXProcess(HSFX *fx, float *left, float *right, size_t frames);
 typedef struct HSLevel HSLevel;
 HSLevel *HSLevelCreate(void);

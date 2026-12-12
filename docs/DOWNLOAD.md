@@ -1,6 +1,6 @@
 # 独立应用测试版
 
-从 [beta.6 下载页](https://github.com/3356292011k-blip/cloud-iii-audio-lab/releases/tag/v0.2.0-beta.6) 下载 `CloudIIIAudioLab-0.2.0-beta.6-arm64.zip`，并核对 `SHA256SUMS.txt`。解压后将应用拖到“应用程序”。无需源码、Python、Xcode，也不需要保留项目文件夹。
+从 [beta.7 下载页](https://github.com/3356292011k-blip/cloud-iii-audio-lab/releases/tag/v0.2.0-beta.7) 下载 `CloudIIIAudioLab-0.2.0-beta.7-arm64.zip`，并核对 `SHA256SUMS.txt`。解压后将应用拖到“应用程序”。无需源码、Python、Xcode，也不需要保留项目文件夹。
 
 ## 原生音效直接可用
 
@@ -26,6 +26,12 @@ beta.3 使用新版侧栏界面：左侧按“日常聆听”和“空间体验�
 ## 选择其他耳机
 
 Cloud III USB 声卡和 Mac 的 3.5 mm 耳机口仍是默认设备。要使用其他耳机，先连接 USB 或在 macOS 中连接蓝牙耳机，再点侧栏底部的“输出设备”，打开“显示其他耳机”，选取兼容的立体声输出。更换输出设备前先关闭音效。其他 USB 和蓝牙设备可使用原生音效，DTS 空间仍保留给 Cloud III 的使用路径。
+
+## 界面动效与启动超时
+
+连接耳机时，右下角短暂显示滑入提示。超重低音模式下，耳机图标与声波会随实际低频响应。macOS 的“减少动态效果”会将连接提示改为淡入淡出，并让耳机图标保持静止。
+
+音频采集的回调创建与启动在后台执行。若 Core Audio 等待超过约 8 秒，应用会提示超时，界面仍可操作。
 
 ## 音量与峰值保护
 

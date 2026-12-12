@@ -6,6 +6,9 @@
 struct HSFX {
     signalsmith::filters::BiquadStatic<float> filters[2][3];
     std::atomic<float> amount{0.65f};
+    signalsmith::filters::BiquadStatic<float> bassFilters[2][2];
+    std::atomic<float> bassEnvelope{0};
+    float bassLevel = 0;
     float mix=0.65f, width=1;
     int preset;
     HSFX(int mode):preset(mode) {
@@ -21,6 +24,12 @@ struct HSFX {
                 case 6: width=1.5f; break;
             }
         }
+        if (mode == 3) {
+            for (auto &channel : bassFilters) {
+                channel[0].highpass(25.0 / 48000);
+                channel[1].lowpass(120.0 / 48000);
+            }
+        }
         (void)boost; // Loudness matching and peak protection live after all effects.
     }
 };
@@ -28,6 +37,9 @@ extern "C" HSFX *HSFXCreate(int preset) { return new(std::nothrow) HSFX(preset);
 extern "C" void HSFXDestroy(HSFX *fx) { delete fx; }
 extern "C" void HSFXSetAmount(HSFX *fx,float amount) {
     if(fx) fx->amount.store(std::isfinite(amount)?std::fmax(0,std::fmin(1,amount)):0,std::memory_order_relaxed);
+}
+extern "C" float HSFXBassEnergy(HSFX *fx) {
+    return fx ? fx->bassEnvelope.load(std::memory_order_relaxed) : 0;
 }
 extern "C" void HSFXProcess(HSFX *fx,float *left,float *right,size_t n) {
     if(!fx) return;
@@ -44,6 +56,22 @@ extern "C" void HSFXProcess(HSFX *fx,float *left,float *right,size_t n) {
         fx->mix+=0.001f*(target-fx->mix);
         left[i]=dry[0]+fx->mix*(wet[0]-dry[0]);
         right[i]=dry[1]+fx->mix*(wet[1]-dry[1]);
+    }
+
+    // Measure the processed bass without feeding any data back into the audio.
+    if (fx->preset == 3 && n > 0) {
+        double sum = 0;
+        for (size_t i = 0; i < n; ++i) {
+            const float lowLeft = fx->bassFilters[0][1](fx->bassFilters[0][0](left[i]));
+            const float lowRight = fx->bassFilters[1][1](fx->bassFilters[1][0](right[i]));
+            sum += double(lowLeft) * lowLeft + double(lowRight) * lowRight;
+        }
+        const float rms = std::sqrt(sum / (2 * double(n)));
+        const float target = std::isfinite(rms) ? rms : 0;
+        const float timeConstant = target > fx->bassLevel ? 0.018f : 0.14f;
+        const float response = 1 - std::exp(-float(n) / (48000 * timeConstant));
+        fx->bassLevel += response * (target - fx->bassLevel);
+        fx->bassEnvelope.store(fx->bassLevel, std::memory_order_relaxed);
     }
 }
 

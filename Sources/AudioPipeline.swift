@@ -152,6 +152,11 @@ final class AudioPipeline {
     private var reference: LevelReference?
     private var outputGain: Float = 1
     var levelReady: Bool { reference.map { HSLevelReady($0.pointer) != 0 } ?? false }
+    var bassVisualLevel: Double {
+        let amplitude = Double(HSFXBassEnergy(fx) * outputGain)
+        guard amplitude > 0.002 else { return 0 }
+        return min(1, max(0, (20 * log10(amplitude) + 42) / 30))
+    }
     var matchingGainDB: Float { protection?.compensation.globalGain ?? 0 }
     func setGain(_ gain: Float) { outputGain = gain; protection?.setGain(gain) }
     private var environmentNode: AVAudioEnvironmentNode?
@@ -186,6 +191,10 @@ final class AudioPipeline {
     }
     private var stopped = false
     private var startedCapture = false
+    // Startup and UI state are coordinated on the main queue. Only the blocking
+    // HAL setup runs on a worker while it owns the aggregate and callback IDs.
+    private(set) static var captureStartPending = false
+    private var startingCapture = false
     private var ready = false
     private var errorText = ""
     private var logData = Data()
@@ -219,10 +228,11 @@ final class AudioPipeline {
         if preset != .dts {
             guard let processor = HSFXCreate(Int32(preset.rawValue)) else { throw AudioFailure(message: "无法准备音效") }
             fx = processor
-            try startCapture()
-            startNativeThread()
-            ready = true
-            onReady?()
+            try startCapture { [self] in
+                startNativeThread()
+                ready = true
+                onReady?()
+            }
             return
         }
         let wine = researchRoot.appendingPathComponent("Tools/wine/Wine Devel.app/Contents/Resources/wine/bin/wine")
@@ -274,8 +284,12 @@ final class AudioPipeline {
         } else if becameReady {
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.stopped else { return }
-                do { try self.startCapture(); self.startPipeThreads(); self.onReady?() }
-                catch { self.onFailure?(error.localizedDescription) }
+                do {
+                    try self.startCapture { [self] in
+                        self.startPipeThreads()
+                        self.onReady?()
+                    }
+                } catch { self.onFailure?(error.localizedDescription) }
             }
         }
     }
@@ -335,7 +349,10 @@ final class AudioPipeline {
         }
     }
 
-    private func startCapture() throws {
+    private func startCapture(onStarted: @escaping () -> Void) throws {
+        guard !Self.captureStartPending else {
+            throw AudioFailure(message: "系统仍在准备上一次音频采集，请稍后再试")
+        }
         guard headphoneDevices().contains(device) else { throw AudioFailure(message: "耳机已断开") }
         oldOutput = defaultOutput()
         if oldOutput != device.id { try selectDefaultOutput(device.id) }
@@ -424,15 +441,58 @@ final class AudioPipeline {
             kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: description.uuid.uuidString,
                                              kAudioSubTapDriftCompensationKey: true]],
         ]
-        try checkAudio(AudioHardwareCreateAggregateDevice(settings as CFDictionary, &aggregate), "建立音频通道")
-        try checkAudio(AudioDeviceCreateIOProcID(aggregate, captureCallback, UnsafeMutableRawPointer(input), &ioProc), "建立音频读取")
         let resampler = format.mSampleRate == 48000 ? nil : try CaptureResampler(sampleRate: format.mSampleRate)
         if resampler != nil {
             guard let queue = HSCreateQueue() else { throw AudioFailure(message: "无法分配采样率转换缓冲区") }
             convertedInput = queue
         }
-        startedCapture = true
-        try checkAudio(AudioDeviceStart(aggregate, ioProc), "开始系统音频处理")
+
+        let aggregateSettings = settings as CFDictionary
+        startingCapture = true
+        Self.captureStartPending = true
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            var deviceID: AudioObjectID = 0
+            var callback: AudioDeviceIOProcID?
+            var errorMessage: String?
+            var didStart = false
+            do {
+                try checkAudio(AudioHardwareCreateAggregateDevice(aggregateSettings, &deviceID), "建立音频通道")
+                if HSIsRunning(input) {
+                    try checkAudio(AudioDeviceCreateIOProcID(deviceID, captureCallback, UnsafeMutableRawPointer(input), &callback), "建立音频读取")
+                }
+                if HSIsRunning(input), let callback {
+                    try checkAudio(AudioDeviceStart(deviceID, callback), "开始系统音频处理")
+                    didStart = true
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            let result = (deviceID: deviceID, callback: callback, started: didStart, error: errorMessage)
+            DispatchQueue.main.async { [self] in
+                aggregate = result.deviceID
+                ioProc = result.callback
+                startingCapture = false
+                Self.captureStartPending = false
+                startedCapture = result.started
+                if stopped {
+                    finishStop()
+                    return
+                }
+                guard startedCapture else {
+                    onFailure?(result.error ?? "系统音频采集未启动")
+                    return
+                }
+                finishCaptureStart(resampler: resampler)
+                onStarted()
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            guard let self, self.startingCapture, !self.stopped else { return }
+            self.onFailure?("系统音频采集启动超时，请检查系统音频录制权限后重试")
+        }
+    }
+
+    private func finishCaptureStart(resampler: CaptureResampler?) {
         if let resampler, let convertedInput {
             DispatchQueue.global(qos: .userInteractive).async { [self] in
                 do {
@@ -459,9 +519,17 @@ final class AudioPipeline {
         stopped = true
         orbitTimer?.invalidate(); orbitTimer = nil
         HSSetRunning(input, false); HSSetRunning(output, false)
+        // An outstanding AudioDeviceStart still owns the callback IDs.
+        if !startingCapture { finishStop() }
+    }
+
+    private func finishStop() {
         if let notification { NotificationCenter.default.removeObserver(notification) }
         if aggregate != 0 {
-            if let ioProc { AudioDeviceStop(aggregate, ioProc); AudioDeviceDestroyIOProcID(aggregate, ioProc) }
+            if let ioProc {
+                if startedCapture { AudioDeviceStop(aggregate, ioProc) }
+                AudioDeviceDestroyIOProcID(aggregate, ioProc)
+            }
             AudioHardwareDestroyAggregateDevice(aggregate); aggregate = 0
         }
         if tap != 0 { AudioHardwareDestroyProcessTap(tap); tap = 0 }

@@ -67,9 +67,10 @@ import AVFoundation
             ?? primary.first?.id ?? 0
     }
     func refresh() {
-        guard !active, !preparing else { return }
+        guard !AudioPipeline.captureStartPending else { return }
         let available = headphoneDevices()
         if devices != available { devices = available }
+        guard !active, !preparing else { return }
         if selectedDevice == nil { selected = preferredOutput }
     }
     func start() {
@@ -220,7 +221,7 @@ import AVFoundation
         }
     }
     private func updateStats() {
-        guard let pipeline else { return }
+        guard !AudioPipeline.captureStartPending, let pipeline else { return }
         if !headphoneDevices().contains(pipeline.device) { stop(); status = "耳机已断开，已恢复原声"; return }
         if defaultOutput() != pipeline.device.id { stop(); status = "系统输出已切换，已关闭音效"; writeState("error", status); return }
         let captured = HSFrameCount(pipeline.input), processed = HSFrameCount(pipeline.output)
@@ -249,6 +250,10 @@ import AVFoundation
             player?.volume = 0.7
             player?.play()
         } catch { status = "试听文件无法打开：\(error.localizedDescription)" }
+    }
+    var bassVisualLevel: Double {
+        guard active, preset == .subBass, pipeline?.preset == .subBass else { return 0 }
+        return pipeline?.bassVisualLevel ?? 0
     }
     var visualSourceAngle: Double {
         guard pipeline?.preset.binaural == true, let position = pipeline?.sourcePosition, position.count == 3 else { return 0 }

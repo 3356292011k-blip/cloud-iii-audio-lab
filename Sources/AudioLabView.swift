@@ -43,6 +43,8 @@ private struct Surface<Content: View>: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var showingHelp = false
     @State private var showingOutputs = false
+    @State private var connectionNotice: HeadphoneDevice?
+    @State private var connectionNoticeTask: Task<Void, Never>?
 
     init(audio: AudioController? = nil) { _audio = StateObject(wrappedValue: audio ?? AudioController()) }
     private var connected: Bool { audio.selectedDevice != nil }
@@ -72,7 +74,29 @@ private struct Surface<Content: View>: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .ignoresSafeArea(.container, edges: .top)
         .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in audio.refresh() }
-        .onDisappear { audio.stop(); audio.stopDemo() }
+        .overlay(alignment: .bottomTrailing) {
+            if let device = connectionNotice {
+                connectionBanner(device)
+                    .padding(.trailing, 30)
+                    .padding(.bottom, 86)
+                    .transition(reduceMotion ? .opacity : .offset(x: 44).combined(with: .opacity))
+                    .allowsHitTesting(false)
+            }
+        }
+        .onChange(of: audio.devices) { previous, current in
+            let existing = Set(previous.map(\.uid))
+            if let device = current.first(where: { !existing.contains($0.uid) }) {
+                announceConnection(device)
+            } else if let notice = connectionNotice, !current.contains(where: { $0.uid == notice.uid }) {
+                dismissConnection()
+            }
+        }
+        .onDisappear {
+            connectionNoticeTask?.cancel()
+            connectionNotice = nil
+            audio.stop()
+            audio.stopDemo()
+        }
         .onAppear {
             if CommandLine.arguments.contains("--smoke-live") {
                 if let flag = CommandLine.arguments.firstIndex(of: "--preset"), flag + 1 < CommandLine.arguments.count,
@@ -92,6 +116,46 @@ private struct Surface<Content: View>: View {
                 }
             }
         }    }
+
+    private func announceConnection(_ device: HeadphoneDevice) {
+        connectionNoticeTask?.cancel()
+        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.34, dampingFraction: 0.92)) {
+            connectionNotice = device
+        }
+        connectionNoticeTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            dismissConnection()
+        }
+    }
+
+    private func dismissConnection() {
+        connectionNoticeTask?.cancel()
+        connectionNoticeTask = nil
+        withAnimation(.easeOut(duration: 0.18)) { connectionNotice = nil }
+    }
+
+    private func connectionBanner(_ device: HeadphoneDevice) -> some View {
+        HStack(spacing: 11) {
+            Image(systemName: "headphones")
+                .font(.title3.weight(.medium)).foregroundStyle(.blue)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("耳机已连接").font(.system(size: 12, weight: .semibold))
+                Text(device.title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 15).padding(.vertical, 10)
+        .background {
+            if reduceTransparency {
+                RoundedRectangle(cornerRadius: 14).fill(Color(nsColor: .windowBackgroundColor))
+            } else {
+                RoundedRectangle(cornerRadius: 14).fill(.regularMaterial)
+            }
+        }
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.1)))
+        .accessibilityElement(children: .combine)
+    }
 
     private var mainContent: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -221,10 +285,22 @@ private struct Surface<Content: View>: View {
     }
     private var hero: some View {
         HStack(alignment: .top, spacing: 19) {
-            Image(systemName: audio.preset.symbol).font(.system(size: 29, weight: .light))
-                .foregroundStyle(.blue).frame(width: 70, height: 70)
-                .background(.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 21))
-                .accessibilityHidden(true)
+            Group {
+                if audio.preset == .subBass {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !audio.active || reduceMotion)) { context in
+                        BassHeadphones(
+                            level: reduceMotion ? 0 : audio.bassVisualLevel,
+                            time: context.date.timeIntervalSinceReferenceDate
+                        )
+                    }
+                } else {
+                    Image(systemName: audio.preset.symbol).font(.system(size: 29, weight: .light))
+                }
+            }
+            .foregroundStyle(.blue).frame(width: 70, height: 70)
+            .background(.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 21))
+            .clipShape(RoundedRectangle(cornerRadius: 21))
+            .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 9) {
                 Text(audio.preset.family).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
                 Text(audio.preset.title).font(.system(size: 27, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
@@ -364,6 +440,26 @@ private struct Surface<Content: View>: View {
             }
             Link("项目与使用说明 ↗", destination: URL(string: "https://github.com/3356292011k-blip/cloud-iii-audio-lab")!)
         }.font(.system(size: 12)).lineSpacing(3).padding(24).frame(width: 340)
+    }
+}
+
+private struct BassHeadphones: View {
+    let level: Double
+    let time: TimeInterval
+
+    var body: some View {
+        ZStack {
+            ForEach(0..<2) { index in
+                let diameter = 38 + Double(index) * 9 + level * 13
+                Circle()
+                    .strokeBorder(Color.blue.opacity(level * (index == 0 ? 0.44 : 0.24)), lineWidth: 1.2)
+                    .frame(width: diameter, height: diameter)
+            }
+            Image(systemName: "headphones")
+                .font(.system(size: 29, weight: .medium))
+                .scaleEffect(1 + level * 0.085)
+                .offset(x: sin(time * 2 * .pi * 7) * 1.8 * level)
+        }
     }
 }
 
