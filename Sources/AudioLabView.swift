@@ -43,8 +43,6 @@ private struct Surface<Content: View>: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var showingHelp = false
     @State private var showingOutputs = false
-    @State private var connectionNotice: HeadphoneDevice?
-    @State private var connectionNoticeTask: Task<Void, Never>?
 
     init(audio: AudioController? = nil) { _audio = StateObject(wrappedValue: audio ?? AudioController()) }
     private var connected: Bool { audio.selectedDevice != nil }
@@ -60,40 +58,26 @@ private struct Surface<Content: View>: View {
         HStack(spacing: 0) {
             sidebar.frame(width: 214)
             VStack(spacing: 0) {
-                #if UI_PREVIEW
-                mainContent.frame(maxHeight: .infinity, alignment: .top)
-                #else
-                ScrollView { mainContent }
-                #endif
+                HStack(spacing: 0) {
+                    #if UI_PREVIEW
+                    mainContent.frame(maxHeight: .infinity, alignment: .top)
+                    #else
+                    ScrollView { mainContent }.scrollBounceBehavior(.basedOnSize).frame(width: 410)
+                    #endif
+                    HeadphoneShowcase(audio: audio)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .layoutPriority(1)
+                }
                 powerBar
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(nsColor: .windowBackgroundColor))
         }
         .tint(.blue)
-        .frame(minWidth: 860, idealWidth: 940, minHeight: 650, idealHeight: 700)
+        .frame(minWidth: 1060, idealWidth: 1180, minHeight: 650, idealHeight: 740)
         .background(Color(nsColor: .windowBackgroundColor))
         .ignoresSafeArea(.container, edges: .top)
         .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in audio.refresh() }
-        .overlay(alignment: .bottomTrailing) {
-            if let device = connectionNotice {
-                connectionBanner(device)
-                    .padding(.trailing, 30)
-                    .padding(.bottom, 86)
-                    .transition(reduceMotion ? .opacity : .offset(x: 44).combined(with: .opacity))
-                    .allowsHitTesting(false)
-            }
-        }
-        .onChange(of: audio.devices) { previous, current in
-            let existing = Set(previous.map(\.uid))
-            if let device = current.first(where: { !existing.contains($0.uid) }) {
-                announceConnection(device)
-            } else if let notice = connectionNotice, !current.contains(where: { $0.uid == notice.uid }) {
-                dismissConnection()
-            }
-        }
         .onDisappear {
-            connectionNoticeTask?.cancel()
-            connectionNotice = nil
             audio.stop()
             audio.stopDemo()
         }
@@ -117,46 +101,6 @@ private struct Surface<Content: View>: View {
             }
         }    }
 
-    private func announceConnection(_ device: HeadphoneDevice) {
-        connectionNoticeTask?.cancel()
-        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.34, dampingFraction: 0.92)) {
-            connectionNotice = device
-        }
-        connectionNoticeTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled else { return }
-            dismissConnection()
-        }
-    }
-
-    private func dismissConnection() {
-        connectionNoticeTask?.cancel()
-        connectionNoticeTask = nil
-        withAnimation(.easeOut(duration: 0.18)) { connectionNotice = nil }
-    }
-
-    private func connectionBanner(_ device: HeadphoneDevice) -> some View {
-        HStack(spacing: 11) {
-            Image(systemName: "headphones")
-                .font(.title3.weight(.medium)).foregroundStyle(.blue)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("耳机已连接").font(.system(size: 12, weight: .semibold))
-                Text(device.title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-        }
-        .padding(.horizontal, 15).padding(.vertical, 10)
-        .background {
-            if reduceTransparency {
-                RoundedRectangle(cornerRadius: 14).fill(Color(nsColor: .windowBackgroundColor))
-            } else {
-                RoundedRectangle(cornerRadius: 14).fill(.regularMaterial)
-            }
-        }
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.primary.opacity(0.1)))
-        .accessibilityElement(children: .combine)
-    }
-
     private var mainContent: some View {
         VStack(alignment: .leading, spacing: 20) {
             heading
@@ -165,7 +109,8 @@ private struct Surface<Content: View>: View {
             parameters
                 .transition(.opacity)
                 .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 1), value: audio.preset)
-        }.padding(.horizontal, 30).padding(.top, 38).padding(.bottom, 24)
+        }.padding(.leading, 28).padding(.trailing, 16).padding(.top, 38).padding(.bottom, 24)
+            .frame(width: 410)
     }
 
     private var sidebar: some View {
@@ -284,29 +229,11 @@ private struct Surface<Content: View>: View {
         }
     }
     private var hero: some View {
-        HStack(alignment: .top, spacing: 19) {
-            Group {
-                if audio.preset == .subBass {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !audio.active || reduceMotion)) { context in
-                        BassHeadphones(
-                            level: reduceMotion ? 0 : audio.bassVisualLevel,
-                            time: context.date.timeIntervalSinceReferenceDate
-                        )
-                    }
-                } else {
-                    Image(systemName: audio.preset.symbol).font(.system(size: 29, weight: .light))
-                }
-            }
-            .foregroundStyle(.blue).frame(width: 70, height: 70)
-            .background(.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 21))
-            .clipShape(RoundedRectangle(cornerRadius: 21))
-            .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 9) {
-                Text(audio.preset.family).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                Text(audio.preset.title).font(.system(size: 27, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
-                Text(audio.preset.detail).font(.system(size: 13)).foregroundStyle(.secondary).lineSpacing(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+        VStack(alignment: .leading, spacing: 9) {
+            Text(audio.preset.family).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+            Text(audio.preset.title).font(.system(size: 25, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+            Text(audio.preset.detail).font(.system(size: 13)).foregroundStyle(.secondary).lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
         }.padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 114, alignment: .leading)
     }
     private var volume: some View {
@@ -443,22 +370,78 @@ private struct Surface<Content: View>: View {
     }
 }
 
-private struct BassHeadphones: View {
-    let level: Double
-    let time: TimeInterval
+/// A persistent 3D product stage with a separate, optional bass-wave timeline.
+private struct HeadphoneShowcase: View {
+    @ObservedObject var audio: AudioController
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var applicationActive = NSApp.isActive
+    @State private var revealed = false
+    @State private var entranceTask: Task<Void, Never>?
+    @State private var entranceID = 0
+    private var animatingBass: Bool {
+        audio.active && !audio.preparing && audio.preset == .subBass && !reduceMotion && applicationActive
+    }
 
     var body: some View {
-        ZStack {
-            ForEach(0..<2) { index in
-                let diameter = 38 + Double(index) * 9 + level * 13
-                Circle()
-                    .strokeBorder(Color.blue.opacity(level * (index == 0 ? 0.44 : 0.24)), lineWidth: 1.2)
-                    .frame(width: diameter, height: diameter)
+        VStack(spacing: 0) {
+            Spacer(minLength: 28)
+            GeometryReader { geometry in
+                ZStack {
+                    Ellipse().fill(Color.primary.opacity(0.07))
+                        .frame(width: geometry.size.width * 0.62, height: 20)
+                        .blur(radius: 17).offset(y: geometry.size.height * 0.42)
+                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !animatingBass)) { context in
+                        let level = animatingBass ? audio.bassVisualLevel : 0
+                        let time = context.date.timeIntervalSinceReferenceDate
+                        ZStack {
+                            ForEach(0..<3) { index in
+                                let phase = (time * 0.8 + Double(index) / 3).truncatingRemainder(dividingBy: 1)
+                                Ellipse().stroke(Color.red.opacity(level * (1 - phase) * 0.32), lineWidth: 1.5)
+                                    .frame(width: geometry.size.width * 0.76, height: geometry.size.width * 0.9)
+                                    .scaleEffect(0.72 + phase * 0.65).offset(y: 35)
+                            }
+                        }
+                    }.allowsHitTesting(false).accessibilityHidden(true)
+                    HeadphoneModelView(entranceID: entranceID, reduceMotion: reduceMotion)
+                }.frame(width: geometry.size.width, height: geometry.size.height)
             }
-            Image(systemName: "headphones")
-                .font(.system(size: 29, weight: .medium))
-                .scaleEffect(1 + level * 0.085)
-                .offset(x: sin(time * 2 * .pi * 7) * 1.8 * level)
+            .frame(maxHeight: 540)
+
+            VStack(spacing: 8) {
+                Text("HYPERX").font(.system(size: 10, weight: .semibold)).tracking(3).foregroundStyle(.secondary)
+                Text("Cloud III").font(.system(size: 29, weight: .medium))
+                HStack(spacing: 6) {
+                    Circle().fill(audio.selectedDevice == nil ? Color.secondary : Color.green).frame(width: 5, height: 5)
+                    Text(audio.selectedDevice?.title ?? "等待连接耳机")
+                        .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .opacity(revealed ? 1 : 0)
+            .padding(.top, 20).padding(.bottom, 30)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+        .onAppear { applicationActive = NSApp.isActive; enter() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in applicationActive = true }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in applicationActive = false }
+        .onChange(of: audio.selectedDevice?.uid) { previous, current in
+            if current != nil && current != previous { enter() }
+        }
+        .onDisappear { entranceTask?.cancel() }
+    }
+
+    private func enter() {
+        entranceTask?.cancel()
+        entranceID += 1
+        guard !reduceMotion else { revealed = true; return }
+        // Reset without an implicit transition, then reveal on a later frame.
+        var transaction = Transaction(); transaction.disablesAnimations = true
+        withTransaction(transaction) { revealed = false }
+        entranceTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 2.2)) { revealed = true }
         }
     }
 }

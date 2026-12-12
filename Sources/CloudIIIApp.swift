@@ -269,16 +269,16 @@ import AVFoundation
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let path = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
            let icon = NSImage(contentsOf: path) { NSApp.applicationIconImage = icon }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 940, height: 700),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 740),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
         window.title = "Cloud III Audio Lab"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
-        window.contentMinSize = NSSize(width: 860, height: 650)
+        window.contentMinSize = NSSize(width: 1060, height: 650)
         window.contentView = NSHostingView(rootView: ContentView(audio: audio))
-        window.setContentSize(NSSize(width: 940, height: 700))
+        window.setContentSize(NSSize(width: 1180, height: 740))
         if !window.setFrameUsingName("CloudIIIAudioLab.MainWindow") { window.center() }
         window.setFrameAutosaveName("CloudIIIAudioLab.MainWindow")
         window.delegate = self

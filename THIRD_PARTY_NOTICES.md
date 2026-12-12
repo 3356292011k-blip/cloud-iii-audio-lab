@@ -37,3 +37,11 @@ REA 与 Ghidra 用于本地接口调查。相关工具安装、第三方源码�
 ## Signalsmith DSP
 
 原生均衡器采用 Signalsmith Audio 的 MIT 授权 DSP 库，固定来源为 https://github.com/Signalsmith-Audio/dsp ，提交 `ca390d28c41ea5108a528e2e81faa4088f2f8ac8`。仅引入未经修改的 `filters.h`、`common.h`、`perf.h`，许可证全文位于 `Sources/ThirdParty/SignalsmithDSP/LICENSE.txt`，并随应用下载包提供。预设、处理桥接与立体声扩展由本项目实现；耳机 HRTF 与影院混响使用系统 AVFAudio，不属于 DTS 算法。
+
+## 耳机展示插图
+
+`Assets/CloudIII-Headphones-v1.png` 为本项目使用 image_gen 生成的透明背景产品插图，提示词和用途见相邻的 `CloudIII-Headphones-v1-prompt.txt`。该图片并非 HyperX 官方产品照片。图中出现的 HyperX 商标属于其权利方。
+
+## 三维耳机展示
+
+当前主页模型由 `Sources/HeadphoneModelView.swift` 中的项目原创几何代码构建，使用系统 SceneKit 渲染，不包含外部下载的三维模型。结构参考 Cloud III 的产品外观，属于近似建模，并非 HyperX 官方 CAD；HyperX 商标属于其权利方。之前生成的二维展示插图保留为设计素材，不再加载到运行界面。
