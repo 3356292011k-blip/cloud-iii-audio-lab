@@ -10,7 +10,7 @@ cache_key=$(printf '%s' "$PWD" | shasum -a 256)
 module_cache="Research/Tools/swift-cache/${cache_key%% *}"
 mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources" "$module_cache"
 cp Assets/AppIcon-v1.icns "$app_dir/Contents/Resources/AppIcon.icns"
-rm -f "$app_dir/Contents/Resources/CloudIII-Headphones-v1.png"
+cp Assets/CloudIII-Headphones-v1.png "$app_dir/Contents/Resources/"
 clang -O2 -std=c11 -mmacosx-version-min=14.4 -c Sources/AudioQueue.c -o "$build_dir/AudioQueue.o"
 clang++ -O2 -std=c++17 -mmacosx-version-min=14.4 -c Sources/NativeFX.cpp -o "$build_dir/NativeFX.o"
 swiftc -swift-version 5 -O -target arm64-apple-macos14.4 -module-cache-path "$module_cache" \

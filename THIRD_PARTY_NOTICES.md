@@ -44,4 +44,4 @@ REA 与 Ghidra 用于本地接口调查。相关工具安装、第三方源码�
 
 ## 三维耳机展示
 
-当前主页模型由 `Sources/HeadphoneModelView.swift` 中的项目原创几何代码构建，使用系统 SceneKit 渲染，不包含外部下载的三维模型。结构参考 Cloud III 的产品外观，属于近似建模，并非 HyperX 官方 CAD；HyperX 商标属于其权利方。之前生成的二维展示插图保留为设计素材，不再加载到运行界面。
+当前主页模型由 `Sources/HeadphoneModelView.swift` 中的项目原创几何代码构建，使用系统 SceneKit 渲染，不包含外部下载的三维模型。结构参考 Cloud III 的产品外观，属于近似建模，并非 HyperX 官方 CAD；HyperX 商标属于其权利方。静止展示使用上文所列的高清插图，进场与拖动使用三维模型。
