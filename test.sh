@@ -25,3 +25,11 @@ swiftc -O -module-cache-path "$module_cache" Sources/TuningLibrary.swift Sources
 "$build_dir/tuning-test"
 swiftc -O -module-cache-path "$module_cache" -import-objc-header Sources/AudioQueue.h Sources/Spectrum.swift Sources/SpectrumTest.swift "$build_dir/AudioQueue.o" -framework Accelerate -o "$build_dir/spectrum-test"
 "$build_dir/spectrum-test"
+
+swiftc -swift-version 5 -D UI_PREVIEW -module-cache-path "$module_cache" -import-objc-header Sources/AudioQueue.h \
+  Sources/PCMFramer.swift Sources/RuntimeSetup.swift Sources/EffectPreset.swift Sources/TuningLibrary.swift \
+  Sources/DeviceMemory.swift Sources/Spectrum.swift Sources/OutputProtection.swift Sources/CaptureResampler.swift \
+  Sources/AudioPipeline.swift Sources/CloudIIIApp.swift Sources/DeviceMemoryTest.swift \
+  "$build_dir/AudioQueue.o" "$build_dir/NativeFX.o" -lc++ -framework SwiftUI -framework AVFoundation \
+  -framework CoreAudio -framework AudioToolbox -o "$build_dir/device-memory-test"
+CLOUD_III_RESEARCH_ROOT="${build_dir:A}/fixtures" "$build_dir/device-memory-test"

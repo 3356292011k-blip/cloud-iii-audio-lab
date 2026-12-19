@@ -2,23 +2,39 @@ import SwiftUI
 import AVFoundation
 
 @MainActor final class AudioController: ObservableObject {
+    private let memory: DeviceMemory
+    private var outputKey: String?
+    private var soundKey: String?
+    private var lastSystemUID: String?
+    private var restoring = false
     private var ignoreSelection = false
-    @Published var preset: EffectPreset = .natural {
-        didSet { if preset != oldValue && !ignoreSelection { switchPreset() } }
+    @Published private(set) var jack = DeviceMemory.Jack()
+    private func remember() {
+        guard !restoring, let key = soundKey else { return }
+        // A pending or unavailable preset has not replaced the playing chain.
+        let mode = pipeline?.preset ?? preset
+        let unavailable = mode == .dts && (!runtimeReady || selectedDevice?.isPrimary != true)
+        let validMode = unavailable ? memory.load(key).preset : mode
+        memory.save(.init(preset: validMode, amount: amount, angle: angle,
+                          tuning: tuning, comparingOriginal: comparingOriginal), for: key)
     }
-    @Published var tuning = TuningLibrary.load() {
+    @Published var preset: EffectPreset = .natural {
+        didSet { if preset != oldValue && !ignoreSelection && !restoring { switchPreset(); remember() } }
+    }
+    @Published var tuning = TuningLibrary() {
         didSet {
             if tuning.gains != oldValue.gains { applyTuning() }
-            tuning.persist()
+            if soundKey == nil && !restoring { tuning.persist(in: memory.store) }
+            remember()
         }
     }
-    @Published var comparingOriginal = false { didSet { applyTuning() } }
+    @Published var comparingOriginal = false { didSet { applyTuning(); remember() } }
     private func applyTuning() {
         pipeline?.setEQ(tuning.gains, bypass: comparingOriginal)
         pending?.setEQ(tuning.gains, bypass: comparingOriginal)
     }
-    @Published var amount: Float = 0.65 { didSet { pipeline?.setAmount(amount); pending?.setAmount(amount) } }
-    @Published var angle: Float = 0 { didSet { pipeline?.setAngle(angle); pending?.setAngle(angle) } }
+    @Published var amount: Float = 0.65 { didSet { pipeline?.setAmount(amount); pending?.setAmount(amount); remember() } }
+    @Published var angle: Float = 0 { didSet { pipeline?.setAngle(angle); pending?.setAngle(angle); remember() } }
     @Published var setupBusy = false
     @Published var runtimeReady = !RuntimeSetup.isStandalone || RuntimeSetup.isReady
     func setupRuntime() {
@@ -35,19 +51,26 @@ import AVFoundation
                 runtimeReady = RuntimeSetup.isReady
                 status = "运行环境已准备好，可以开启 DTS"
                 if active { switchPreset() }
+                self.remember()
             } catch { status = "准备失败：\(error.localizedDescription)" }
             setupBusy = false
         }
     }
-    @Published var devices = headphoneDevices()
+    @Published private(set) var devices: [HeadphoneDevice] = []
     @Published var showOtherOutputs = false {
-        didSet { refresh() }
+        didSet { memory.showOthers = showOtherOutputs; refresh() }
     }
     var availableOutputs: [HeadphoneDevice] {
         showOtherOutputs ? devices : devices.filter(\.isPrimary)
     }
     var selectedDevice: HeadphoneDevice? { availableOutputs.first { $0.id == selected } }
-    @Published var selected: AudioObjectID = 0
+    var outputTitle: String? {
+        if selectedDevice?.connection == .analog && jack.names.count > 1 {
+            return jack.names[jack.selected]
+        }
+        return selectedDevice?.title
+    }
+    @Published private(set) var selected: AudioObjectID = 0
     @Published var windowVisible = true
     func spectrumLevels() -> [Float] {
         guard active else { return [] }
@@ -77,30 +100,104 @@ import AVFoundation
     private var started = Date()
     private var player: AVAudioPlayer?
 
-    init() {
-        selected = preferredOutput
+    init(store: UserDefaults = .standard, outputs: [HeadphoneDevice]? = nil, systemID: AudioObjectID? = nil) {
+        let preferences = DeviceMemory(store: store)
+        memory = preferences
+        showOtherOutputs = preferences.showOthers
+        tuning = TuningLibrary.load(from: store)
+        let initial = outputs ?? headphoneDevices()
+        let current = systemID ?? defaultOutput()
+        // Restore a manual app selection if the system route has not changed.
+        if let system = initial.first(where: { $0.id == current }),
+           preferences.lastSystem == DeviceMemory.identifier(system.uid) {
+            lastSystemUID = system.uid
+        }
+        reconcile(initial, systemID: current)
         writeState("idle")
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification,
                                                 object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.stop() } }
     }
-    private var preferredOutput: AudioObjectID {
-        let current = defaultOutput()
-        let primary = availableOutputs.filter(\.isPrimary)
-        return primary.first(where: { $0.id == current })?.id
-            ?? primary.first(where: { $0.connection == .cloudIII })?.id
-            ?? primary.first?.id ?? 0
+
+    func selectOutput(_ id: AudioObjectID) {
+        guard !active, !preparing, let device = availableOutputs.first(where: { $0.id == id }) else { return }
+        bind(device)
     }
+    private func bind(_ device: HeadphoneDevice?) {
+        selected = device?.id ?? 0
+        let key = device.map { DeviceMemory.identifier($0.uid) }
+        guard key != outputKey else { return }
+        outputKey = key
+        guard let key, let device else {
+            soundKey = nil
+            restoring = true
+            tuning = TuningLibrary.load(from: memory.store)
+            comparingOriginal = false
+            amount = 0.65
+            angle = 0
+            preset = .natural
+            restoring = false
+            jack = .init()
+            return
+        }
+        memory.lastOutput = key
+        jack = device.connection == .analog ? memory.jack(for: key) : .init()
+        restore(key, device: device)
+    }
+    private func restore(_ key: String, device: HeadphoneDevice) {
+        let slot = device.connection == .analog ? key + ".jack.\(jack.selected)" : key
+        let sound = memory.load(slot)
+        restoring = true
+        defer { restoring = false }
+        soundKey = slot
+        amount = sound.amount
+        angle = sound.angle
+        tuning = sound.tuning
+        comparingOriginal = sound.comparingOriginal
+        preset = sound.preset == .dts && (!device.isPrimary || !runtimeReady) ? .natural : sound.preset
+        status = "准备就绪，选择音效后开启"
+    }
+    func selectJack(_ index: Int) {
+        guard !active, !preparing, let device = selectedDevice, device.connection == .analog,
+              let key = outputKey, jack.names.indices.contains(index), jack.selected != index else { return }
+        jack.selected = index
+        memory.saveJack(jack, for: key)
+        restore(key, device: device)
+    }
+    func addJack(_ title: String) {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !active, !preparing, selectedDevice?.connection == .analog, jack.accepts(name) else { return }
+        jack.names.append(name)
+        selectJack(jack.names.count - 1)
+    }
+
     func refresh() {
         guard !AudioPipeline.captureStartPending else { return }
-        let available = headphoneDevices()
-        if devices != available { devices = available }
+        reconcile(headphoneDevices(), systemID: defaultOutput())
+    }
+    func reconcile(_ outputs: [HeadphoneDevice], systemID: AudioObjectID) {
         guard !active, !preparing else { return }
-        if selectedDevice == nil { selected = preferredOutput }
+        let changed = devices != outputs
+        if changed { devices = outputs }
+        let choices = availableOutputs
+        let system = choices.first { $0.id == systemID }
+        let switched = system?.uid != lastSystemUID
+        lastSystemUID = system?.uid
+        if switched {
+            memory.lastSystem = system.map { DeviceMemory.identifier($0.uid) }
+            if let system { bind(system); return }
+        }
+        if !changed, selectedDevice != nil, outputKey != nil { return }
+        // Match by UID across hot-plug, even when Core Audio recycles the ID.
+        let desired = outputKey ?? memory.lastOutput
+        let previous = choices.first { DeviceMemory.identifier($0.uid) == desired }
+        let preferred = previous ?? system ?? choices.first { $0.connection == .cloudIII }
+            ?? choices.first { $0.isPrimary } ?? choices.first
+        if preferred != nil || selected != 0 { bind(preferred) }
     }
     func start() {
         guard !active, !preparing else { return }
         refresh()
-        guard let device = selectedDevice else { return }
+        guard canToggle, let device = selectedDevice else { return }
         preparing = true; status = "正在准备" + preset.title + "…"
         writeState("preparing")
         do {
@@ -219,6 +316,7 @@ import AVFoundation
                     timer.invalidate(); self.transition = nil
                     next.inheritOutputHistory(from: current)
                     self.pipeline = next; self.pending = nil
+                    self.remember()
                     next.onReady = nil
                     self.mixFraction = 0
                     current.stop()
@@ -248,8 +346,20 @@ import AVFoundation
     }
     private func updateStats() {
         guard !AudioPipeline.captureStartPending, let pipeline else { return }
-        if !headphoneDevices().contains(pipeline.device) { stop(); status = "耳机已断开，已恢复原声"; return }
-        if defaultOutput() != pipeline.device.id { stop(); status = "系统输出已切换，已关闭音效"; writeState("error", status); return }
+        if !headphoneDevices().contains(pipeline.device) {
+            stop()
+            refresh()
+            status = "耳机已断开，已恢复原声"
+            return
+        }
+        if defaultOutput() != pipeline.device.id {
+            stop()
+            lastSystemUID = nil
+            refresh()
+            status = "系统输出已切换，已关闭音效"
+            writeState("idle", status)
+            return
+        }
         let captured = HSFrameCount(pipeline.input), processed = HSFrameCount(pipeline.output)
         let stats: [String: Any] = ["captured_frames": captured, "processed_frames": processed,
                                   "preset": pipeline.preset.rawValue, "source_position": pipeline.sourcePosition,

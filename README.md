@@ -18,7 +18,7 @@ Cloud III 的官方 NGENUITY 控制软件目前只支持 Windows。本项目围�
 
 ## Mac 应用下载
 
-[下载 beta.11 独立应用（Apple Silicon）](https://github.com/Klavier-onN/cloud-iii-audio-lab/releases/download/v0.2.0-beta.11/CloudIIIAudioLab-0.2.0-beta.11-arm64.zip) · [发布说明和校验文件](https://github.com/Klavier-onN/cloud-iii-audio-lab/releases/tag/v0.2.0-beta.11)
+[下载 beta.12 独立应用（Apple Silicon）](https://github.com/Klavier-onN/cloud-iii-audio-lab/releases/download/v0.2.0-beta.12/CloudIIIAudioLab-0.2.0-beta.12-arm64.zip) · [发布说明和校验文件](https://github.com/Klavier-onN/cloud-iii-audio-lab/releases/tag/v0.2.0-beta.12)
 
 解压 ZIP，将 `.app` 放入“应用程序”。无需源码、Python 或 Xcode，也无需保留项目文件夹。
 
@@ -33,6 +33,14 @@ Cloud III 的官方 NGENUITY 控制软件目前只支持 Windows。本项目围�
 ![新版 SwiftUI 组件预览](docs/images/ui-light.png)
 
 [查看深色外观](docs/images/ui-dark.png)
+
+## 每副耳机的调音记忆
+
+切换到已用过的 USB 或蓝牙耳机时，应用按 macOS 的设备标识恢复上次的音效模式、效果强度、虚拟声源方向、均衡器方案、未另存的频段调整和原声对比状态。设置保存在本机。切换设备不会自动开启音效或调整音量。
+
+多副耳机共用 Mac 的 3.5 mm 插孔时，系统只能识别插孔。打开「输出设备」，点击「耳机档案」旁的 **＋** 新建档案。下次换耳机时选择对应名称即可。
+
+<img src="docs/images/jack-profiles.png" width="300" alt="为共用 3.5 mm 插孔的耳机创建独立档案">
 
 ## 菜单栏与实时频谱
 

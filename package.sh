@@ -22,13 +22,13 @@ from pathlib import Path
 p=Path(sys.argv[1]); value=plistlib.loads(p.read_bytes())
 value.pop('CloudIIIResearchRoot',None)
 value['CloudIIIStandalone']=True
-value['CFBundleVersion']='12'
+value['CFBundleVersion']='13'
 value['CFBundleShortVersionString']='0.2.0'
 p.write_bytes(plistlib.dumps(value))
 PY
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
-ditto -c -k --keepParent "$app" "$release/CloudIIIAudioLab-0.2.0-beta.11-arm64.zip"
-zip -q "$release/CloudIIIAudioLab-0.2.0-beta.11-arm64.zip" LICENSE
-(cd "$release" && shasum -a 256 CloudIIIAudioLab-0.2.0-beta.11-arm64.zip > SHA256SUMS.txt)
-printf '%s\n' "Packaged $release/CloudIIIAudioLab-0.2.0-beta.11-arm64.zip"
+ditto -c -k --keepParent "$app" "$release/CloudIIIAudioLab-0.2.0-beta.12-arm64.zip"
+zip -q "$release/CloudIIIAudioLab-0.2.0-beta.12-arm64.zip" LICENSE
+(cd "$release" && shasum -a 256 CloudIIIAudioLab-0.2.0-beta.12-arm64.zip > SHA256SUMS.txt)
+printf '%s\n' "Packaged $release/CloudIIIAudioLab-0.2.0-beta.12-arm64.zip"

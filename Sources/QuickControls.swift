@@ -74,7 +74,7 @@ import Combine
                     .foregroundStyle(audio.active ? Color.blue : .secondary)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Cloud III Audio Lab").font(.system(size: 14, weight: .semibold))
-                    Text(audio.selectedDevice?.title ?? "未连接耳机")
+                    Text(audio.outputTitle ?? "未连接耳机")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 4)

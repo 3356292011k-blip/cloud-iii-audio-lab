@@ -44,6 +44,8 @@ struct Surface<Content: View>: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var showingHelp = false
     @State private var showingOutputs = false
+    @State private var addingJack = false
+    @State private var jackTitle = ""
 
     init(audio: AudioController? = nil) { _audio = StateObject(wrappedValue: audio ?? AudioController()) }
     private var connected: Bool { audio.selectedDevice != nil }
@@ -57,6 +59,7 @@ struct Surface<Content: View>: View {
             VStack(spacing: 0) {
                 if audio.preset == .equalizer {
                     EqualizerPanel(audio: audio)
+                        .id(audio.selectedDevice?.uid)
                 } else {
                     HStack(spacing: 0) {
                         #if UI_PREVIEW
@@ -133,7 +136,7 @@ struct Surface<Content: View>: View {
                     Image(systemName: connected ? "headphones" : "cable.connector").font(.system(size: 16))
                         .foregroundStyle(connected ? Color.primary : Color.secondary)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(selectedDevice?.title ?? "等待连接耳机").lineLimit(1).font(.system(size: 12, weight: .medium))
+                        Text(audio.outputTitle ?? "等待连接耳机").lineLimit(1).font(.system(size: 12, weight: .medium))
                         Text(selectedDevice?.connectionLabel ?? "飓风三 · 3.5 mm 或 USB").font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
@@ -168,7 +171,7 @@ struct Surface<Content: View>: View {
             Toggle("显示其他耳机", isOn: $audio.showOtherOutputs)
                 .disabled(audio.active || audio.preparing)
 
-            Picker("选择输出", selection: $audio.selected) {
+            Picker("选择输出", selection: Binding(get: { audio.selected }, set: { audio.selectOutput($0) })) {
                 if !connected { Text("请选择设备").tag(AudioObjectID(0)) }
                 let primary = audio.availableOutputs.filter(\.isPrimary)
                 let other = audio.availableOutputs.filter { !$0.isPrimary }
@@ -185,6 +188,12 @@ struct Surface<Content: View>: View {
             }
             .disabled(audio.active || audio.preparing || audio.availableOutputs.isEmpty)
 
+            if selectedDevice?.connection == .analog {
+                jackSelector
+            } else if connected {
+                Label("自动记住这副耳机的音效和均衡器", systemImage: "checkmark.circle")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if audio.active || audio.preparing {
                 Text("关闭音效后可切换输出设备。")
                     .font(.caption).foregroundStyle(.secondary)
@@ -196,6 +205,41 @@ struct Surface<Content: View>: View {
         }
         .padding(18)
         .frame(width: 300)
+    }
+
+    private var jackSelector: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Picker("耳机档案", selection: Binding(get: { audio.jack.selected }, set: { audio.selectJack($0) })) {
+                    ForEach(audio.jack.names.indices, id: \.self) { index in
+                        Text(audio.jack.names[index]).tag(index)
+                    }
+                }
+                Button {
+                    jackTitle = ""
+                    addingJack.toggle()
+                } label: { Image(systemName: addingJack ? "xmark" : "plus") }
+                    .accessibilityLabel(addingJack ? "取消" : "新建耳机档案")
+                    .help("为同一插孔的另一副耳机新建档案")
+            }
+            if addingJack {
+                let name = jackTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                HStack {
+                    TextField("输入耳机名称", text: $jackTitle).textFieldStyle(.roundedBorder)
+                    Button("新建") {
+                        audio.addJack(name)
+                        addingJack = false
+                    }.disabled(!audio.jack.accepts(name))
+                }
+                if !name.isEmpty && !audio.jack.accepts(name) {
+                    Text(name.count > 24 ? "名称最多 24 个字符" : "此名称已使用").font(.caption)
+                }
+            }
+            Text("3.5 mm 插孔无法识别耳机型号。换耳机后选择对应档案，即可恢复上次调音。")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .disabled(audio.active || audio.preparing)
+        .onDisappear { addingJack = false; jackTitle = "" }
     }
 
     private func effectSection(_ title: String, presets: [EffectPreset]) -> some View {
@@ -423,7 +467,7 @@ private struct HeadphoneShowcase: View {
                 Text("Cloud III").font(.system(size: 29, weight: .medium))
                 HStack(spacing: 6) {
                     Circle().fill(audio.selectedDevice == nil ? Color.secondary : Color.green).frame(width: 5, height: 5)
-                    Text(audio.selectedDevice?.title ?? "等待连接耳机")
+                    Text(audio.outputTitle ?? "等待连接耳机")
                         .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }

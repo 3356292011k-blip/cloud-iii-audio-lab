@@ -51,14 +51,16 @@ struct TuningLibrary: Codable {
     func persist(in store: UserDefaults = .standard) {
         if let data = try? JSONEncoder().encode(self) { store.set(data, forKey: Self.key) }
     }
+    var valid: Bool {
+        profiles.contains(where: { $0.name == selected }) &&
+        Set(profiles.map(\.name)).count == profiles.count &&
+        ([gains] + saved.map(\.gains)).allSatisfy { values in
+            values.count == 10 && values.allSatisfy { $0.isFinite && abs($0) <= 9 }
+        }
+    }
     static func load(from store: UserDefaults = .standard) -> Self {
         guard let data = store.data(forKey: key),
-              let value = try? JSONDecoder().decode(Self.self, from: data),
-              value.profiles.contains(where: { $0.name == value.selected }),
-              Set(value.profiles.map(\.name)).count == value.profiles.count,
-              ([value.gains] + value.saved.map(\.gains)).allSatisfy({ gains in
-                  gains.count == 10 && gains.allSatisfy { $0.isFinite && abs($0) <= 9 }
-              }) else { return Self() }
+              let value = try? JSONDecoder().decode(Self.self, from: data), value.valid else { return Self() }
         return value
     }
 }

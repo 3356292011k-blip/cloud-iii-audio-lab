@@ -1,6 +1,6 @@
 import Foundation
 
-enum EffectPreset: Int, CaseIterable, Identifiable {
+enum EffectPreset: Int, CaseIterable, Identifiable, Codable {
     case natural, music, bass, subBass, voice, cinema, wide, surround, orbit, dts, equalizer
     var id: Int { rawValue }
     var title: String {
