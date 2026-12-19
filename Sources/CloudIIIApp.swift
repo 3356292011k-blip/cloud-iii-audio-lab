@@ -6,6 +6,17 @@ import AVFoundation
     @Published var preset: EffectPreset = .natural {
         didSet { if preset != oldValue && !ignoreSelection { switchPreset() } }
     }
+    @Published var tuning = TuningLibrary.load() {
+        didSet {
+            if tuning.gains != oldValue.gains { applyTuning() }
+            tuning.persist()
+        }
+    }
+    @Published var comparingOriginal = false { didSet { applyTuning() } }
+    private func applyTuning() {
+        pipeline?.setEQ(tuning.gains, bypass: comparingOriginal)
+        pending?.setEQ(tuning.gains, bypass: comparingOriginal)
+    }
     @Published var amount: Float = 0.65 { didSet { pipeline?.setAmount(amount); pending?.setAmount(amount) } }
     @Published var angle: Float = 0 { didSet { pipeline?.setAngle(angle); pending?.setAngle(angle) } }
     @Published var setupBusy = false
@@ -37,6 +48,19 @@ import AVFoundation
     }
     var selectedDevice: HeadphoneDevice? { availableOutputs.first { $0.id == selected } }
     @Published var selected: AudioObjectID = 0
+    @Published var windowVisible = true
+    func spectrumLevels() -> [Float] {
+        guard active else { return [] }
+        return pipeline?.spectrumLevels() ?? []
+    }
+    var canToggle: Bool {
+        active || preparing || (selectedDevice != nil && !setupBusy &&
+            (preset != .dts || (runtimeReady && selectedDevice?.isPrimary == true)))
+    }
+    func toggleEffects() {
+        guard canToggle else { return }
+        if active || preparing { stop() } else { start() }
+    }
     @Published var preparing = false
     @Published var active = false
     @Published var status = "准备就绪，选择音效后开启"
@@ -98,6 +122,7 @@ import AVFoundation
                 self.writeState("error", message)
             }
             try instance.prepare()
+            applyTuning()
         } catch { stop(); status = error.localizedDescription; writeState("error", status) }
     }
     func stop() {
@@ -157,6 +182,7 @@ import AVFoundation
                 else if self.pipeline === next { self.stop(); self.status = message; self.writeState("error", message) }
             }
             try next.prepare()
+            applyTuning()
             writeState("switching")
         } catch { cancelSwitch(error.localizedDescription) }
     }
@@ -266,6 +292,7 @@ import AVFoundation
 @MainActor final class AudioLabAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let audio = AudioController()
     private var window: NSWindow?
+    private var quickControls: MenuBarControls?
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let path = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
            let icon = NSImage(contentsOf: path) { NSApp.applicationIconImage = icon }
@@ -283,9 +310,11 @@ import AVFoundation
         window.setFrameAutosaveName("CloudIIIAudioLab.MainWindow")
         window.delegate = self
         self.window = window
+        quickControls = MenuBarControls(audio: audio) { [weak self] in self?.showWindow() }
         showWindow()
     }
     private func showWindow() {
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -294,7 +323,14 @@ import AVFoundation
         return false
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-    func windowWillClose(_ notification: Notification) { audio.stop(); audio.stopDemo() }
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        audio.windowVisible = window?.occlusionState.contains(.visible) == true
+    }
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        audio.stopDemo()
+        sender.orderOut(nil)
+        return false
+    }
 }
 
 @main struct CloudIIIApp: App {

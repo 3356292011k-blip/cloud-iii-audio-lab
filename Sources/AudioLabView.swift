@@ -1,8 +1,9 @@
 import SwiftUI
 
-private extension EffectPreset {
+extension EffectPreset {
     var symbol: String {
         switch self {
+        case .equalizer: return "slider.vertical.3"
         case .natural: return "waveform"
         case .music: return "music.note"
         case .bass: return "speaker.wave.2"
@@ -23,10 +24,10 @@ private extension EffectPreset {
         default: return title
         }
     }
-    var family: String { rawValue < 5 ? "日常聆听" : "空间体验" }
+    var family: String { rawValue < 5 || self == .equalizer ? "日常聆听" : "空间体验" }
 }
 
-private struct Surface<Content: View>: View {
+struct Surface<Content: View>: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @ViewBuilder var content: Content
     var body: some View {
@@ -47,10 +48,6 @@ private struct Surface<Content: View>: View {
     init(audio: AudioController? = nil) { _audio = StateObject(wrappedValue: audio ?? AudioController()) }
     private var connected: Bool { audio.selectedDevice != nil }
     private var selectedDevice: HeadphoneDevice? { audio.selectedDevice }
-    private var canToggle: Bool {
-        audio.active || audio.preparing || (connected && !audio.setupBusy &&
-            (audio.preset != .dts || (audio.runtimeReady && selectedDevice?.isPrimary == true)))
-    }
     private var selection: Binding<EffectPreset?> {
         Binding(get: { audio.preset }, set: { if let value = $0 { audio.preset = value } })
     }
@@ -58,15 +55,19 @@ private struct Surface<Content: View>: View {
         HStack(spacing: 0) {
             sidebar.frame(width: 214)
             VStack(spacing: 0) {
-                HStack(spacing: 0) {
-                    #if UI_PREVIEW
-                    mainContent.frame(maxHeight: .infinity, alignment: .top)
-                    #else
-                    ScrollView { mainContent }.scrollBounceBehavior(.basedOnSize).frame(width: 410)
-                    #endif
-                    HeadphoneShowcase(audio: audio)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .layoutPriority(1)
+                if audio.preset == .equalizer {
+                    EqualizerPanel(audio: audio)
+                } else {
+                    HStack(spacing: 0) {
+                        #if UI_PREVIEW
+                        mainContent.frame(maxHeight: .infinity, alignment: .top)
+                        #else
+                        ScrollView { mainContent }.scrollBounceBehavior(.basedOnSize).frame(width: 410)
+                        #endif
+                        HeadphoneShowcase(audio: audio)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .layoutPriority(1)
+                    }
                 }
                 powerBar
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -77,10 +78,6 @@ private struct Surface<Content: View>: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .ignoresSafeArea(.container, edges: .top)
         .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in audio.refresh() }
-        .onDisappear {
-            audio.stop()
-            audio.stopDemo()
-        }
         .onAppear {
             if CommandLine.arguments.contains("--smoke-live") {
                 if let flag = CommandLine.arguments.firstIndex(of: "--preset"), flag + 1 < CommandLine.arguments.count,
@@ -99,7 +96,8 @@ private struct Surface<Content: View>: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 35) { audio.stop() }
                 }
             }
-        }    }
+        }
+    }
 
     private var mainContent: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -125,8 +123,8 @@ private struct Surface<Content: View>: View {
                 }
             }.padding(.horizontal, 20).padding(.top, 44).padding(.bottom, 22)
             List(selection: selection) {
-                effectSection("日常聆听", presets: Array(EffectPreset.allCases.prefix(5)))
-                effectSection("空间体验", presets: Array(EffectPreset.allCases.suffix(5)))
+                effectSection("日常聆听", presets: [.natural, .music, .bass, .subBass, .voice, .equalizer])
+                effectSection("空间体验", presets: [.cinema, .wide, .surround, .orbit, .dts])
             }
             .listStyle(.sidebar).scrollContentBackground(.hidden)
             .accessibilityLabel("选择音效，可在播放中直接切换")
@@ -333,21 +331,28 @@ private struct Surface<Content: View>: View {
             }
         }
     }
+    private var playbackStatus: String {
+        guard connected else { return "连接飓风三，或在“输出设备”中选择其他耳机" }
+        if audio.active && !audio.preparing && audio.preset == .equalizer && audio.status == audio.preset.title + "已开启" {
+            return audio.comparingOriginal ? "正在对比原声" : "正在使用均衡器"
+        }
+        return audio.status
+    }
     private var powerBar: some View {
         HStack(spacing: 18) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(connected ? audio.status : "连接飓风三，或在“输出设备”中选择其他耳机")
+                Text(playbackStatus)
                     .font(.system(size: 12, weight: .medium)).lineLimit(2).help(audio.status)
                 Text(audio.active ? audio.detail : "48 kHz · 双声道 · 本机处理")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }.frame(maxWidth: .infinity, alignment: .leading)
             Button {
-                if audio.active || audio.preparing { audio.stop() } else { audio.start() }
+                audio.toggleEffects()
             } label: {
                 Label(audio.active ? "关闭音效" : (audio.preparing ? "取消准备" : "开启音效"), systemImage: "power")
                     .font(.system(size: 13, weight: .semibold)).frame(minWidth: 96).padding(.vertical, 3)
             }.buttonStyle(.borderedProminent).controlSize(.large)
-                .disabled(!canToggle).keyboardShortcut(.return, modifiers: .command)
+                .disabled(!audio.canToggle).keyboardShortcut(.return, modifiers: .command)
                 .help("开启或关闭音效（⌘↩）")
         }.padding(.horizontal, 30).padding(.vertical, 22)
             .background(Color(nsColor: .controlBackgroundColor).opacity(0.7))
@@ -355,8 +360,10 @@ private struct Surface<Content: View>: View {
     private var helpContent: some View {
         VStack(alignment: .leading, spacing: 15) {
             Text("Cloud III Audio Lab").font(.headline)
+            Text("关闭窗口后音效继续运行。点菜单栏的耳机图标可以开关音效、切换模式、调节音量或退出。")
             Text("播放中可直接选择音效。系统会先准备新模式，再平滑切换；音量匹配和峰值保护会继续工作。")
             Text("飓风三支持 Mac 的 3.5 mm 接口与随附 USB 声卡。在“输出设备”中开启“显示其他耳机”后，可手动选择 USB 或蓝牙立体声输出使用原生音效。")
+            Text("在自定义均衡器中，拖动调节、双击归零。选择原声可以暂时旁通均衡器。切换方案前，请先保存想保留的修改。")
             Label("音频仅在本机处理，不保存或上传。", systemImage: "lock.shield")
             if !RuntimeSetup.isStandalone {
                 HStack {
@@ -406,6 +413,10 @@ private struct HeadphoneShowcase: View {
                 }.frame(width: geometry.size.width, height: geometry.size.height)
             }
             .frame(maxHeight: 540)
+            if audio.active && !reduceMotion {
+                LiveSpectrum(audio: audio, visible: audio.windowVisible)
+                    .frame(width: 220, height: 26).padding(.top, 4)
+            }
 
             VStack(spacing: 8) {
                 Text("HYPERX").font(.system(size: 10, weight: .semibold)).tracking(3).foregroundStyle(.secondary)
@@ -417,7 +428,8 @@ private struct HeadphoneShowcase: View {
                 }
             }
             .opacity(revealed ? 1 : 0)
-            .padding(.top, 20).padding(.bottom, 30)
+            .padding(.top, audio.active && !reduceMotion ? 8 : 20)
+            .padding(.bottom, audio.active && !reduceMotion ? 12 : 30)
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

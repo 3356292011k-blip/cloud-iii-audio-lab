@@ -1,10 +1,11 @@
 import Foundation
 
 enum EffectPreset: Int, CaseIterable, Identifiable {
-    case natural, music, bass, subBass, voice, cinema, wide, surround, orbit, dts
+    case natural, music, bass, subBass, voice, cinema, wide, surround, orbit, dts, equalizer
     var id: Int { rawValue }
     var title: String {
         switch self {
+        case .equalizer: return "自定义均衡器"
         case .natural: return "自然原声"
         case .music: return "温暖音乐"
         case .bass: return "低音增强"
@@ -19,6 +20,7 @@ enum EffectPreset: Int, CaseIterable, Identifiable {
     }
     var detail: String {
         switch self {
+        case .equalizer: return "调节十个频段，保存自己的听感。"
         case .natural: return "保持原始左右声道，不加房间效果。"
         case .music: return "轻微增加低频温度，柔化高频。"
         case .bass: return "增强低频，自动匹配整体响度。"

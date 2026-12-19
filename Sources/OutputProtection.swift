@@ -10,6 +10,7 @@ final class LevelReference {
 // The same final stage protects EQ, reverb, HRTF and DTS. Faders are after
 // matching/limiting, so level matching cannot undo a zero-gain warmup or fade.
 final class OutputProtection {
+    let spectrum = SpectrumAnalyzer()
     let meter: LevelReference
     let bus = AVAudioMixerNode()
     let compensation = AVAudioUnitEQ(numberOfBands: 0)
@@ -37,10 +38,12 @@ final class OutputProtection {
         setGain(1)
     }
     func startMatching() {
-        let meter = self.meter
+        let meter = self.meter, spectrum = self.spectrum
         bus.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, _ in
             guard buffer.frameLength > 0, let channels = buffer.floatChannelData else { return }
-            HSLevelProcessed(meter.pointer, channels[0], channels[Int(buffer.format.channelCount) > 1 ? 1 : 0], Int(buffer.frameLength))
+            let right = channels[buffer.format.channelCount > 1 ? 1 : 0]
+            HSLevelProcessed(meter.pointer, channels[0], right, Int(buffer.frameLength))
+            spectrum?.push(channels[0], right, Int(buffer.frameLength))
         }
         tapped = true
         timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in self?.updateMatching() }

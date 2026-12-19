@@ -152,12 +152,21 @@ final class AudioPipeline {
     private var reference: LevelReference?
     private var outputGain: Float = 1
     var levelReady: Bool { reference.map { HSLevelReady($0.pointer) != 0 } ?? false }
+    @MainActor func spectrumLevels() -> [Float] {
+        guard let protection, let spectrum = protection.spectrum else { return [] }
+        // The EQ already applies its own level matching before this tap.
+        return spectrum.read(gain: outputGain * pow(10, protection.compensation.globalGain / 20))
+    }
     var bassVisualLevel: Double {
         let amplitude = Double(HSFXBassEnergy(fx) * outputGain)
         guard amplitude > 0.002 else { return 0 }
         return min(1, max(0, (20 * log10(amplitude) + 42) / 30))
     }
-    var matchingGainDB: Float { protection?.compensation.globalGain ?? 0 }
+    func setEQ(_ gains: [Float], bypass: Bool) {
+        guard preset == .equalizer, gains.count == 10, let fx else { return }
+        HSFXSetEQ(fx, gains, bypass ? 1 : 0)
+    }
+    var matchingGainDB: Float { preset == .equalizer ? HSFXEQGainDB(fx) : protection?.compensation.globalGain ?? 0 }
     func setGain(_ gain: Float) { outputGain = gain; protection?.setGain(gain) }
     private var environmentNode: AVAudioEnvironmentNode?
     private var reverbNode: AVAudioUnitReverb?
@@ -364,7 +373,7 @@ final class AudioPipeline {
                                             0, &outputID, UInt32(MemoryLayout<AudioObjectID>.size)), "连接耳机")
         let stereo = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
         guard let reference else { throw AudioFailure(message: "响度匹配未准备好") }
-        let protection = try OutputProtection(engine: engine, meter: reference, matchingEnabled: preset != .natural)
+        let protection = try OutputProtection(engine: engine, meter: reference, matchingEnabled: preset != .natural && preset != .equalizer)
         self.protection = protection
         protection.setGain(outputGain)
         let queue = output

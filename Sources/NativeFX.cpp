@@ -3,7 +3,35 @@
 #include <atomic>
 #include <cmath>
 #include <new>
+// A light perceptual weighting for level matching, not a certified LUFS meter.
+struct HSLevelStream {
+    signalsmith::filters::BiquadStatic<float> highpass[2], shelf[2];
+    double average=0;
+    std::atomic<double> energy{0};
+    std::atomic<unsigned long long> frames{0};
+    HSLevelStream() {
+        for(int c=0;c<2;++c) {highpass[c].highpass(100.0/48000);shelf[c].highShelfDb(1500.0/48000,4);}
+    }
+    void push(const float *left,const float *right,size_t count) {
+        constexpr double decay=0.999940478;
+        for(size_t i=0;i<count;++i) {
+            float values[2]={left[i],right[i]};double sum=0;
+            for(int c=0;c<2;++c) {
+                float v=std::isfinite(values[c])?std::fmax(-32,std::fmin(32,values[c])):0;
+                v=shelf[c](highpass[c](v));sum+=double(v)*v*0.5;
+            }
+            average=decay*average+(1-decay)*sum;
+        }
+        energy.store(average,std::memory_order_relaxed);
+        frames.fetch_add(count,std::memory_order_relaxed);
+    }
+};
+struct HSLevel { HSLevelStream reference, processed; float gainDB=0; };
+
+#include "Equalizer.hpp"
+
 struct HSFX {
+    GraphicEQ eq;
     signalsmith::filters::BiquadStatic<float> filters[2][3];
     std::atomic<float> amount{0.65f};
     signalsmith::filters::BiquadStatic<float> bassFilters[2][2];
@@ -35,6 +63,12 @@ struct HSFX {
 };
 extern "C" HSFX *HSFXCreate(int preset) { return new(std::nothrow) HSFX(preset); }
 extern "C" void HSFXDestroy(HSFX *fx) { delete fx; }
+extern "C" void HSFXSetEQ(HSFX *fx, const float *gains, int bypass) {
+    if (fx && fx->preset == 10 && gains) fx->eq.update(gains, bypass != 0);
+}
+extern "C" float HSFXEQGainDB(HSFX *fx) {
+    return fx ? fx->eq.gainDB.load(std::memory_order_relaxed) : 0;
+}
 extern "C" void HSFXSetAmount(HSFX *fx,float amount) {
     if(fx) fx->amount.store(std::isfinite(amount)?std::fmax(0,std::fmin(1,amount)):0,std::memory_order_relaxed);
 }
@@ -43,6 +77,7 @@ extern "C" float HSFXBassEnergy(HSFX *fx) {
 }
 extern "C" void HSFXProcess(HSFX *fx,float *left,float *right,size_t n) {
     if(!fx) return;
+    if (fx->preset == 10) { fx->eq.process(left, right, n); return; }
     float target=fx->amount.load(std::memory_order_relaxed);
     for(size_t i=0;i<n;++i) {
         float dry[2]={std::isfinite(left[i])?left[i]:0,std::isfinite(right[i])?right[i]:0},wet[2];
@@ -75,30 +110,6 @@ extern "C" void HSFXProcess(HSFX *fx,float *left,float *right,size_t n) {
     }
 }
 
-// A light perceptual weighting for level matching, not a certified LUFS meter.
-struct HSLevelStream {
-    signalsmith::filters::BiquadStatic<float> highpass[2], shelf[2];
-    double average=0;
-    std::atomic<double> energy{0};
-    std::atomic<unsigned long long> frames{0};
-    HSLevelStream() {
-        for(int c=0;c<2;++c) {highpass[c].highpass(100.0/48000);shelf[c].highShelfDb(1500.0/48000,4);}
-    }
-    void push(const float *left,const float *right,size_t count) {
-        constexpr double decay=0.999940478;
-        for(size_t i=0;i<count;++i) {
-            float values[2]={left[i],right[i]};double sum=0;
-            for(int c=0;c<2;++c) {
-                float v=std::isfinite(values[c])?std::fmax(-32,std::fmin(32,values[c])):0;
-                v=shelf[c](highpass[c](v));sum+=double(v)*v*0.5;
-            }
-            average=decay*average+(1-decay)*sum;
-        }
-        energy.store(average,std::memory_order_relaxed);
-        frames.fetch_add(count,std::memory_order_relaxed);
-    }
-};
-struct HSLevel { HSLevelStream reference, processed; float gainDB=0; };
 extern "C" HSLevel *HSLevelCreate() {return new(std::nothrow) HSLevel;}
 extern "C" void HSLevelDestroy(HSLevel *level) {delete level;}
 extern "C" void HSLevelReference(HSLevel *level,const float *l,const float *r,size_t n) {if(level)level->reference.push(l,r,n);}

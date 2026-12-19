@@ -6,7 +6,7 @@
 
 A standalone native macOS audio app with open-source EQ, bass presets, virtual headphone sources, and an optional local bridge to the original DTS core.
 
-由 [Klavier (@3356292011k-blip)](https://github.com/3356292011k-blip) 创建和维护。
+由 [Klavier (@Klavier-onN)](https://github.com/Klavier-onN) 创建和维护。
 
 ## 项目介绍
 
@@ -18,7 +18,9 @@ Cloud III 的官方 NGENUITY 控制软件目前只支持 Windows。本项目围�
 
 ## Mac 应用下载
 
-在 [GitHub Releases](https://github.com/3356292011k-blip/cloud-iii-audio-lab/releases) 下载独立测试版 ZIP，解压后将 `.app` 放入“应用程序”。无需源码、Python 或 Xcode，也无需保留项目文件夹。
+[下载 beta.11 独立应用（Apple Silicon）](https://github.com/Klavier-onN/cloud-iii-audio-lab/releases/download/v0.2.0-beta.11/CloudIIIAudioLab-0.2.0-beta.11-arm64.zip) · [发布说明和校验文件](https://github.com/Klavier-onN/cloud-iii-audio-lab/releases/tag/v0.2.0-beta.11)
+
+解压 ZIP，将 `.app` 放入“应用程序”。无需源码、Python 或 Xcode，也无需保留项目文件夹。
 
 原生音效下载即可使用，无需 DTS、Wine 或 Rosetta。只有选择“官方 DTS 空间”时，才需要在应用内导入自行取得的 NGENUITY Legacy **2.39.0.0** 安装器，并下载约 226 MB 的 Wine。可选运行文件保存在 Application Support 中，之后无需保留安装器。
 
@@ -32,16 +34,38 @@ Cloud III 的官方 NGENUITY 控制软件目前只支持 Windows。本项目围�
 
 [查看深色外观](docs/images/ui-dark.png)
 
+## 菜单栏与实时频谱
+
+点击 Mac 菜单栏的耳机图标就能开关音效、切换模式和调整应用输出音量。开启音效后，图标变为波形。点主窗口的红色关闭按钮会隐藏窗口并继续处理音频。要恢复原声，请关闭音效或从菜单栏退出应用。
+
+开启音效时，耳机图下方和菜单栏面板会显示 32 段实时频谱，从左到右对应低频到高频。均衡器页面的频谱位于音量旁。开启系统「减少动态效果」后隐藏频谱。
+
+<img src="docs/images/menu-bar.png" width="292" alt="菜单栏面板的合成音频测试预览">
+
+*菜单栏预览使用合成测试音频，未连接实体耳机。*
+
+## 自定义均衡器
+
+选择「日常聆听」中的「自定义均衡器」。从平直、贴耳人声、低频下潜、明亮细节中选一个起点。拖动滑块或聚焦后按上下方向键，每档 0.5 dB，范围 ±9 dB。双击单个滑块归零。频响曲线根据滤波器计算，不包含自动响度补偿。
+
+开启音效后，可在右上角切换「原声」和「调音」。原声旁通均衡和响度补偿，两边共用输出音量与峰值保护。选中均衡器后也可在菜单栏对比原声，不能与 DTS 或其他模式叠加。
+
+「保存方案」可以命名保存。自建方案可另存为、更新或删除。Mac 会保留最近编辑的数值，切换方案前请保存想保留的修改。
+
+![均衡器与频响曲线](docs/images/eq.png)
+
+[查看深色外观下的原声对比](docs/images/eq-dark.png)
+
 ## 已实现
 
 - 优先使用 Cloud III USB 声卡或 Mac 的 3.5 mm 耳机口。也可在“输出设备”面板手动选择其他 USB 或蓝牙立体声输出使用原生音效。
-- 十种模式：自然原声、温暖音乐、低音增强、超重低音、人声清晰、影院声场、宽立体声、环绕定位、360° 旋转声源、官方 DTS 空间。
+- 十一种模式：自定义均衡器、自然原声、温暖音乐、低音增强、超重低音、人声清晰、影院声场、宽立体声、环绕定位、360° 旋转声源、官方 DTS 空间。
 - 播放中直接选择新模式，后台准备后交叉淡化；切换失败保留当前音效，无需手动关开。
 - 原生音色强度、输出音量和虚拟声源方向可调。
 - 默认输出 100%；自然原声保持单位增益，其他模式匹配加权响度，统一在音效末端限制峰值。
 - 排除应用自身的输出，防止音频反馈。
 - 使用无锁队列连接系统音频、处理宿主与耳机输出。
-- 正常关闭时停止处理，并在合适条件下恢复原输出设备。
+- 退出应用时停止处理，并在合适条件下恢复原输出设备。
 - 通过本机生成的音频进行空间处理开关对比。
 
 实时音频只经过内存与本地管道，不保存、不上传。诊断只记录处理状态和帧计数。
@@ -68,7 +92,7 @@ flowchart LR
 - 当前处理格式为 **48 kHz、双声道**；暂不接收游戏原生 7.1 离散输入。
 - 需要 macOS 系统音频录制权限；只有 DTS 模式需要 Rosetta。
 - 处理和兼容层会增加播放延迟，尚未完成端到端延迟测量。
-- 暂不提供 EQ 编辑、麦克风处理、固件更新、RGB 或完整的 NGENUITY 设备管理。
+- 暂不提供麦克风处理、固件更新、RGB 或完整的 NGENUITY 设备管理。
 - 提供独立 ZIP 下载，未经过 Apple 公证；源码构建版本仍可使用项目内依赖。
 - 环绕定位和 360° 模式将双声道合为单一虚拟声源，用耳机 HRTF 定位或旋转；无头部追踪，不是游戏原生 7.1 离散渲染。
 
@@ -95,7 +119,7 @@ open NativeBuild/CloudIIIAudioLab.app
 
 应用优先查找自身所在项目的 `Research` 目录，构建时记录的路径仅作备用。可用 `CLOUD_III_BUILD_DIR` 指定独立构建目录。使用当前版本构建后，保持 `NativeBuild` 与完整 `Research` 目录的相对位置即可移动整个项目；单独复制 `.app` 仍不会包含运行依赖。DTS 宿主通过项目内的相对 Wine 盘符访问运行文件，支持中文项目路径。
 
-使用时连接耳机；如使用 USB 声卡，允许 USB 配件连接，在应用内选择音效并开启，允许 macOS 请求的系统音频权限；播放中可以直接切换预设。点击关闭会恢复原声。
+使用时连接耳机；如使用 USB 声卡，允许 USB 配件连接，在应用内选择音效并开启，允许 macOS 请求的系统音频权限；播放中可以直接切换预设。点击「关闭音效」会恢复原声。
 
 ## 测试
 

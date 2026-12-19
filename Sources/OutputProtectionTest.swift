@@ -6,12 +6,20 @@ final class ToneFixture: @unchecked Sendable {
     var frame = 0
     let frequency: Double
     let amplitude: Float
+    let eq = HSFXCreate(10)!
+    deinit { HSFXDestroy(eq) }
     init(_ frequency: Double, _ amplitude: Float) { self.frequency = frequency; self.amplitude = amplitude }
     func render(_ frames: AVAudioFrameCount, _ buffers: UnsafeMutablePointer<AudioBufferList>) -> OSStatus {
         let list = UnsafeMutableAudioBufferListPointer(buffers)
         for i in 0..<Int(frames) {
             let sample = frequency < 0 ? ((frame + i) % 4096 == 0 ? amplitude : 0) : amplitude * Float(sin(2 * .pi * frequency * Double(frame + i) / 48000))
             for buffer in list { buffer.mData!.assumingMemoryBound(to: Float.self)[i] = sample }
+        }
+        if frequency == 500 {
+            let gains = [Float](repeating: frame < 48000 ? 9 : -9, count: 10)
+            HSFXSetEQ(eq, gains, frame > 96000 ? 1 : 0)
+            HSFXProcess(eq, list[0].mData!.assumingMemoryBound(to: Float.self),
+                        list[1].mData!.assumingMemoryBound(to: Float.self), Int(frames))
         }
         frame += Int(frames)
         return noErr
@@ -20,7 +28,7 @@ final class ToneFixture: @unchecked Sendable {
 @main enum ProtectionTest {
     static func main() throws {
         let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
-        for (frequency, amplitude) in [(1000.0, Float(0.1)), (1000.0, 0.7), (40.0, 0.7), (40.0, 3.2), (1000.0, 3.2), (-1.0, 8)] {
+        for (frequency, amplitude) in [(1000.0, Float(0.1)), (1000.0, 0.7), (40.0, 0.7), (40.0, 3.2), (1000.0, 3.2), (-1.0, 8), (500.0, 0.8)] {
             let engine = AVAudioEngine(), meter = LevelReference()!
             let protection = try OutputProtection(engine: engine, meter: meter, matchingEnabled: false)
             // Deliberately mismatched meter input must never alter natural mode.
@@ -58,6 +66,12 @@ final class ToneFixture: @unchecked Sendable {
             let a = (sine * cc - cosine * sc) / (ss * cc - sc * sc)
             let b = (cosine * ss - sine * sc) / (ss * cc - sc * sc)
             let residual = sqrt(max(0, (energy - a * sine - b * cosine) / energy))
+            if frequency == 500 {
+                precondition(peak <= 0.9 && rms > 0.15)
+                print("EQ through actual limiter: boost, cut and bypass, peak", peak, "RMS", rms)
+                engine.stop(); protection.stop()
+                continue
+            }
             precondition(frequency < 0 || residual < 0.03, "Steady sine distortion exceeded 3%: \(residual)")
             precondition(peak <= 0.9, "Peak ceiling exceeded: \(peak)")
             let gainErrorDB = 20 * log10(rms / (Double(amplitude) / sqrt(2)))
